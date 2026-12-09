@@ -19,6 +19,10 @@ export interface SchoolProfile {
   tanggalLaporanTw2: string;
   tanggalLaporanTw3: string;
   tanggalLaporanTw4: string;
+  tanggalPencairanTw1: string;
+  tanggalPencairanTw2: string;
+  tanggalPencairanTw3: string;
+  tanggalPencairanTw4: string;
 }
 
 export interface BudgetItem {
@@ -37,7 +41,7 @@ export interface BudgetItem {
 
 export interface BkuTransaction {
   id: string;
-  tanggal: string; // YYYY-MM-DD
+  tanggal: string; // YYYY-MM-DD (tanggal transaksi BKU / pencairan pembayaran)
   triwulan: Triwulan;
   noBukti: string;
   kodeRekening: string;
@@ -50,12 +54,16 @@ export interface BkuTransaction {
   rincianKwitansi: string;
   pph21: number;
   ppn: number;
+  bulanKewajiban?: string; // YYYY-MM (bulan kegiatan/kewajiban sebenarnya, misal 2026-01)
+  isRapel?: boolean;
+  statusLunasBayar?: 'auto' | 'lunas_bayar' | 'tanpa_lunas_bayar';
 }
 
 export interface HonorRecipient {
   id: string;
   budgetItemId: string;
   triwulan: Triwulan;
+  bulan?: string; // YYYY-MM (bulan penerimaan honor)
   nama: string;
   jabatan: string;
   golongan: string;
@@ -81,7 +89,13 @@ export interface ValidationIssue {
   relatedId?: string;
   fixAction?: {
     label: string;
-    type: 'sync_jumlah_to_tw' | 'fix_keterangan_ekskul' | 'sync_bku_from_item' | 'sync_honor_from_item' | 'remove_zero_item';
+    type:
+      | 'sync_jumlah_to_tw'
+      | 'fix_keterangan_ekskul'
+      | 'sync_bku_from_item'
+      | 'sync_honor_from_item'
+      | 'remove_zero_item'
+      | 'rapel_tx_after_disbursement';
     payloadId: string;
   };
 }

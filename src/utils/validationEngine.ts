@@ -1,5 +1,17 @@
-import { BkuTransaction, BudgetItem, HonorRecipient, Triwulan, ValidationIssue } from '../types/lpj';
-import { formatRupiah } from './formatters';
+import {
+  BkuTransaction,
+  BudgetItem,
+  HonorRecipient,
+  SchoolProfile,
+  Triwulan,
+  ValidationIssue,
+} from '../types/lpj';
+import {
+  formatRupiah,
+  formatTanggalIndo,
+  getDisbursementDateForTw,
+  isKwitansiLunasBayar,
+} from './formatters';
 
 function isHonorItem(item: BudgetItem): boolean {
   const cat = item.categoryName.toLowerCase();
@@ -48,7 +60,8 @@ function checkKeteranganFormula(item: BudgetItem): { mismatch: boolean; computed
 export function runAutomaticValidation(
   budgetItems: BudgetItem[],
   transactions: BkuTransaction[],
-  honorRecipients: HonorRecipient[]
+  honorRecipients: HonorRecipient[],
+  school: SchoolProfile
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
@@ -219,6 +232,26 @@ export function runAutomaticValidation(
   }
 
   const pengeluaranTx = transactions.filter((t) => t.jenis === 'pengeluaran');
+  pengeluaranTx.forEach((tx) => {
+    const disbDate = getDisbursementDateForTw(tx.triwulan, school, transactions);
+    if (disbDate && tx.tanggal < disbDate) {
+      issues.push({
+        id: `val-pre-disb-${tx.id}`,
+        severity: 'error',
+        module: 'bku',
+        triwulan: tx.triwulan,
+        title: `Pengeluaran Sebelum Dana Masuk Rekening: ${tx.noBukti}`,
+        detail: `Transaksi "${tx.uraian}" bertanggal ${formatTanggalIndo(tx.tanggal)}, sedangkan dana BOS Triwulan ${tx.triwulan} baru masuk pada ${formatTanggalIndo(disbDate)}. Transaksi bulan terlewat wajib dirapel setelah tanggal dana masuk dengan keterangan Lunas Bayar.`,
+        relatedId: tx.id,
+        fixAction: {
+          label: 'Rapel Setelah Dana Masuk',
+          type: 'rapel_tx_after_disbursement',
+          payloadId: tx.id,
+        },
+      });
+    }
+  });
+
   let kwitansiIncomplete = false;
   pengeluaranTx.forEach((tx) => {
     if (!tx.noBukti.trim() || !tx.penerima.trim() || tx.nominal <= 0) {
@@ -236,12 +269,16 @@ export function runAutomaticValidation(
   });
 
   if (!kwitansiIncomplete && pengeluaranTx.length > 0) {
+    const rapelCount = pengeluaranTx.filter((t) =>
+      isKwitansiLunasBayar(t, school, transactions)
+    ).length;
+    const regularCount = pengeluaranTx.length - rapelCount;
     issues.push({
       id: 'val-kwitansi-ready',
       severity: 'valid',
       module: 'kwitansi',
       title: `${pengeluaranTx.length} Lembar Kwitansi BOS Terverifikasi Lengkap`,
-      detail: 'Seluruh bukti pengeluaran telah memiliki Nomor Bukti, Terbilang otomatis, Penerima, dan otorisasi pejabat.',
+      detail: `Seluruh bukti pengeluaran lengkap (${rapelCount} kwitansi rapel/bulan terlewat bertuliskan "Lunas Bayar", ${regularCount} kwitansi setelah dana masuk tanpa tulisan "Lunas Bayar").`,
     });
   }
 

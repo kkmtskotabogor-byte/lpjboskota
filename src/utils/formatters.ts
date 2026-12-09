@@ -1,3 +1,5 @@
+import { BkuTransaction, SchoolProfile, Triwulan } from '../types/lpj';
+
 export function formatRupiah(value: number, withPrefix = true): string {
   const rounded = Math.round(value || 0);
   const isNegative = rounded < 0;
@@ -17,15 +19,12 @@ export function parseIndonesianNumber(raw: unknown): number {
   if (raw === null || raw === undefined) return 0;
   const str = String(raw).trim();
   if (!str || str === '-' || str === '—') return 0;
-  // Remove currency prefixes and spaces
   const cleaned = str.replace(/rp\.?\s*/gi, '').trim();
-  // If format uses dots as thousand separators and comma for decimal
   if (/^-?[\d.]+(,\d+)?$/.test(cleaned)) {
     const normalized = cleaned.replace(/\./g, '').replace(',', '.');
     const parsed = parseFloat(normalized);
     return Number.isFinite(parsed) ? Math.round(parsed) : 0;
   }
-  // If format uses commas as thousand separators
   if (/^-?[\d,]+(\.\d+)?$/.test(cleaned)) {
     const normalized = cleaned.replace(/,/g, '');
     const parsed = parseFloat(normalized);
@@ -94,7 +93,7 @@ export function terbilangRupiah(nominal: number): string {
   return `${prefix}${terbilangCore(Math.abs(rounded)).replace(/\s+/g, ' ')} Rupiah`;
 }
 
-const BULAN_INDO = [
+export const BULAN_INDO = [
   'Januari',
   'Februari',
   'Maret',
@@ -122,6 +121,16 @@ export function formatTanggalIndo(isoDate: string): string {
   return `${day} ${BULAN_INDO[monthIdx]} ${year}`;
 }
 
+export function formatBulanTahunIndo(yearMonth?: string): string {
+  if (!yearMonth) return '';
+  const parts = yearMonth.split('-');
+  if (parts.length < 2) return yearMonth;
+  const year = parts[0];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  if (Number.isNaN(monthIdx) || monthIdx < 0 || monthIdx > 11) return yearMonth;
+  return `${BULAN_INDO[monthIdx]} ${year}`;
+}
+
 export function getTriwulanLabel(tw: 'all' | 1 | 2 | 3 | 4): string {
   if (tw === 'all') return 'Tahun Anggaran Penuh (TW 1–4)';
   const ranges: Record<1 | 2 | 3 | 4, string> = {
@@ -131,4 +140,62 @@ export function getTriwulanLabel(tw: 'all' | 1 | 2 | 3 | 4): string {
     4: 'Triwulan 4 (Oktober – Desember)',
   };
   return ranges[tw];
+}
+
+export function getDisbursementDateForTw(
+  tw: Triwulan,
+  school: SchoolProfile,
+  allTransactions: BkuTransaction[] = []
+): string {
+  const penerimaanInTw = allTransactions
+    .filter((t) => t.jenis === 'penerimaan' && t.triwulan === tw)
+    .sort((a, b) => a.tanggal.localeCompare(b.tanggal))[0];
+
+  if (penerimaanInTw?.tanggal) {
+    return penerimaanInTw.tanggal;
+  }
+
+  const map: Record<Triwulan, string> = {
+    1: school.tanggalPencairanTw1,
+    2: school.tanggalPencairanTw2,
+    3: school.tanggalPencairanTw3,
+    4: school.tanggalPencairanTw4,
+  };
+  return map[tw];
+}
+
+/**
+ * Menentukan apakah Kwitansi harus bertuliskan "Lunas Bayar":
+ * - Kwitansi yang terlewat bulannya (rapel dari bulan sebelum dana masuk rekening) -> TRUE ("Lunas Bayar")
+ * - Pengeluaran pada tanggal setelah dana masuk (bukan bulan terlewat) -> FALSE (tanpa tulisan "Lunas Bayar")
+ */
+export function isKwitansiLunasBayar(
+  tx: BkuTransaction,
+  school: SchoolProfile,
+  allTransactions: BkuTransaction[] = []
+): boolean {
+  if (tx.jenis !== 'pengeluaran') return false;
+  if (tx.statusLunasBayar === 'lunas_bayar') return true;
+  if (tx.statusLunasBayar === 'tanpa_lunas_bayar') return false;
+
+  const disbDate = getDisbursementDateForTw(tx.triwulan, school, allTransactions);
+  const disbYearMonth = disbDate ? disbDate.slice(0, 7) : '';
+
+  if (tx.bulanKewajiban && disbYearMonth && tx.bulanKewajiban < disbYearMonth) {
+    return true;
+  }
+  if (tx.isRapel) {
+    return true;
+  }
+  return false;
+}
+
+export function addDaysIso(isoDate: string, days: number): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }

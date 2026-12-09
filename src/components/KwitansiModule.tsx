@@ -6,8 +6,11 @@ import {
   TriwulanFilter,
 } from '../types/lpj';
 import {
+  formatBulanTahunIndo,
   formatRupiah,
   formatTanggalIndo,
+  getDisbursementDateForTw,
+  isKwitansiLunasBayar,
   terbilangRupiah,
 } from '../utils/formatters';
 
@@ -161,6 +164,10 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
             ) : (
               expenseVouchers.map((v) => {
                 const isSelected = activeVoucher?.id === v.id;
+                const lunasBayar = isKwitansiLunasBayar(v, school, transactions);
+                const periodeLabel = v.bulanKewajiban
+                  ? formatBulanTahunIndo(v.bulanKewajiban)
+                  : '';
                 return (
                   <button
                     key={v.id}
@@ -183,6 +190,15 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500 truncate">
                       {v.tanggal} · TW {v.triwulan} · {v.penerima}
+                    </p>
+                    <p
+                      className={`mt-0.5 text-[11px] font-medium truncate ${
+                        lunasBayar ? 'text-blue-900' : 'text-slate-500'
+                      }`}
+                    >
+                      {lunasBayar
+                        ? `Rapel ${periodeLabel || 'Bulan Terlewat'} · Lunas Bayar`
+                        : 'Setelah Dana Masuk · Tanpa Lunas Bayar'}
                     </p>
                   </button>
                 );
@@ -249,11 +265,26 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                 </div>
 
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-                  <div className="inline-flex items-center gap-3 bg-slate-100 border-2 border-slate-900 px-5 py-2.5">
-                    <span className="text-xs font-semibold text-slate-700 uppercase">Jumlah Rp</span>
-                    <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
-                      {formatRupiah(activeVoucher.nominal, false)}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <div className="inline-flex items-center gap-3 bg-slate-100 border-2 border-slate-900 px-5 py-2.5">
+                      <span className="text-xs font-semibold text-slate-700 uppercase">Jumlah Rp</span>
+                      <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
+                        {formatRupiah(activeVoucher.nominal, false)}
+                      </span>
+                    </div>
+
+                    {isKwitansiLunasBayar(activeVoucher, school, transactions) && (
+                      <div className="border-2 border-blue-900 px-3.5 py-1.5 text-blue-900">
+                        <div className="text-xs font-bold tracking-widest uppercase">
+                          LUNAS BAYAR
+                        </div>
+                        {activeVoucher.bulanKewajiban && (
+                          <div className="text-[10px] font-medium">
+                            Rapel {formatBulanTahunIndo(activeVoucher.bulanKewajiban)}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {(activeVoucher.pph21 > 0 || activeVoucher.ppn > 0) && (
@@ -276,7 +307,15 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                   </div>
 
                   <div>
-                    <p>Lunas Dibayar, {formatTanggalIndo(activeVoucher.tanggal)}</p>
+                    {isKwitansiLunasBayar(activeVoucher, school, transactions) ? (
+                      <p className="font-semibold text-slate-900">
+                        Lunas Bayar, {formatTanggalIndo(activeVoucher.tanggal)}
+                      </p>
+                    ) : (
+                      <p>
+                        {school.kota}, {formatTanggalIndo(activeVoucher.tanggal)}
+                      </p>
+                    )}
                     <p className="text-slate-600">Bendahara Dana BOS</p>
                     <div className="h-14" />
                     <p className="font-bold text-slate-900 underline">{school.bendaharaBos}</p>
@@ -300,11 +339,19 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
               </section>
 
               <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <FileText className="w-4 h-4 text-blue-900" />
                     Sesuaikan Detail Kwitansi & Pajak (Tersimpan Otomatis ke BKU)
                   </h3>
+                  <span className="text-[11px] text-slate-500">
+                    Dana TW {activeVoucher.triwulan} masuk:{' '}
+                    <span className="font-mono font-medium text-slate-700">
+                      {formatTanggalIndo(
+                        getDisbursementDateForTw(activeVoucher.triwulan, school, transactions)
+                      )}
+                    </span>
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -321,7 +368,7 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Tanggal Lunas Dibayar
+                      Tanggal Pembayaran (BKU)
                     </label>
                     <input
                       type="date"
@@ -343,6 +390,58 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                       }
                       className="w-full px-3 py-2 text-xs font-mono font-semibold tabular-nums border border-slate-300 rounded-lg"
                     />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Bulan Kewajiban / Kegiatan (Untuk Deteksi Rapel)
+                    </label>
+                    <input
+                      type="month"
+                      value={activeVoucher.bulanKewajiban || activeVoucher.tanggal.slice(0, 7)}
+                      onChange={(e) => {
+                        const ym = e.target.value;
+                        const disbDate = getDisbursementDateForTw(
+                          activeVoucher.triwulan,
+                          school,
+                          transactions
+                        );
+                        const disbYm = disbDate.slice(0, 7);
+                        onSaveTransaction({
+                          ...activeVoucher,
+                          bulanKewajiban: ym,
+                          isRapel: Boolean(ym && disbYm && ym < disbYm),
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Keterangan &ldquo;Lunas Bayar&rdquo; pada Kwitansi
+                    </label>
+                    <select
+                      value={activeVoucher.statusLunasBayar || 'auto'}
+                      onChange={(e) =>
+                        handleFieldChange(
+                          'statusLunasBayar',
+                          e.target.value as 'auto' | 'lunas_bayar' | 'tanpa_lunas_bayar'
+                        )
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="auto">
+                        Otomatis (Lunas Bayar jika bulan terlewat / rapel)
+                      </option>
+                      <option value="lunas_bayar">
+                        Selalu Tampilkan &ldquo;Lunas Bayar&rdquo;
+                      </option>
+                      <option value="tanpa_lunas_bayar">
+                        Tanpa Tulisan &ldquo;Lunas Bayar&rdquo;
+                      </option>
+                    </select>
                   </div>
                 </div>
 

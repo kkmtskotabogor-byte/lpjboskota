@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -184,6 +184,10 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  useEffect(() => {
+    setDraft(school);
+  }, [school]);
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateSchool(draft);
@@ -358,6 +362,66 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
                 type="text"
                 value={draft.nipBendahara}
                 onChange={(e) => setDraft({ ...draft, nipBendahara: e.target.value })}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-slate-200 space-y-4">
+          <h3 className="text-xs font-semibold text-slate-900">
+            Jadwal Pencairan Dana Masuk Rekening BOS (Untuk Aturan Rapel &amp; Lunas Bayar Kwitansi)
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Dana Masuk TW 1
+              </label>
+              <input
+                type="date"
+                value={draft.tanggalPencairanTw1}
+                onChange={(e) =>
+                  setDraft({ ...draft, tanggalPencairanTw1: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Dana Masuk TW 2
+              </label>
+              <input
+                type="date"
+                value={draft.tanggalPencairanTw2}
+                onChange={(e) =>
+                  setDraft({ ...draft, tanggalPencairanTw2: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Dana Masuk TW 3
+              </label>
+              <input
+                type="date"
+                value={draft.tanggalPencairanTw3}
+                onChange={(e) =>
+                  setDraft({ ...draft, tanggalPencairanTw3: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Dana Masuk TW 4
+              </label>
+              <input
+                type="date"
+                value={draft.tanggalPencairanTw4}
+                onChange={(e) =>
+                  setDraft({ ...draft, tanggalPencairanTw4: e.target.value })
+                }
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
             </div>

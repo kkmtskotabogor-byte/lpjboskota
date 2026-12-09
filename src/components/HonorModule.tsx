@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   Triwulan,
   TriwulanFilter,
 } from '../types/lpj';
-import { formatRupiah } from '../utils/formatters';
+import { formatBulanTahunIndo, formatRupiah } from '../utils/formatters';
 
 interface HonorModuleProps {
   budgetItems: BudgetItem[];
@@ -24,7 +24,11 @@ interface HonorModuleProps {
   onChangeTwFilter: (tw: TriwulanFilter) => void;
   onSaveRecipient: (rec: HonorRecipient) => void;
   onDeleteRecipient: (id: string) => void;
-  onExportHonorPdf: (budgetItemId: string | 'all', tw: TriwulanFilter) => void;
+  onExportHonorPdf: (
+    budgetItemId: string | 'all',
+    tw: TriwulanFilter,
+    monthFilter?: string | 'all'
+  ) => void;
 }
 
 export const HonorModule: React.FC<HonorModuleProps> = ({
@@ -51,32 +55,87 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
   }, [budgetItems]);
 
   const [selectedItemId, setSelectedItemId] = useState<string | 'all'>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string | 'all'>('all');
   const [editingRec, setEditingRec] = useState<HonorRecipient | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
 
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    honorRecipients.forEach((hr) => {
+      if ((twFilter === 'all' || hr.triwulan === twFilter) && hr.bulan) {
+        set.add(hr.bulan);
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [honorRecipients, twFilter]);
+
+  useEffect(() => {
+    if (selectedMonth !== 'all' && !availableMonths.includes(selectedMonth)) {
+      setSelectedMonth('all');
+    }
+  }, [availableMonths, selectedMonth]);
+
   const defaultTw: Triwulan = twFilter === 'all' ? 1 : twFilter;
+  const defaultMonth = availableMonths[0] || `2026-${String((defaultTw - 1) * 3 + 1).padStart(2, '0')}`;
   const [formState, setFormState] = useState<Omit<HonorRecipient, 'id'>>({
     budgetItemId: honorItems[0]?.id || '',
     triwulan: defaultTw,
+    bulan: defaultMonth,
     nama: '',
     jabatan: 'Guru / Pelaksana',
     golongan: 'Non-ASN',
-    rincianVolume: '3 Bulan',
+    rincianVolume: `1 Bulan (${formatBulanTahunIndo(defaultMonth)})`,
     satuanNominal: 150_000,
-    jumlahVolume: 3,
-    jumlahBruto: 450_000,
+    jumlahVolume: 1,
+    jumlahBruto: 150_000,
     tarifPphPercent: 0,
     pphNominal: 0,
-    jumlahNetto: 450_000,
+    jumlahNetto: 150_000,
   });
 
   const visibleRecipients = useMemo(() => {
-    return honorRecipients.filter((hr) => {
-      const matchItem = selectedItemId === 'all' || hr.budgetItemId === selectedItemId;
-      const matchTw = twFilter === 'all' || hr.triwulan === twFilter;
-      return matchItem && matchTw;
+    return honorRecipients
+      .filter((hr) => {
+        const matchItem = selectedItemId === 'all' || hr.budgetItemId === selectedItemId;
+        const matchTw = twFilter === 'all' || hr.triwulan === twFilter;
+        const matchMonth = selectedMonth === 'all' || hr.bulan === selectedMonth;
+        return matchItem && matchTw && matchMonth;
+      })
+      .sort((a, b) => {
+        const mCmp = (a.bulan || '').localeCompare(b.bulan || '');
+        if (mCmp !== 0) return mCmp;
+        const twCmp = a.triwulan - b.triwulan;
+        if (twCmp !== 0) return twCmp;
+        return a.budgetItemId.localeCompare(b.budgetItemId);
+      });
+  }, [honorRecipients, selectedItemId, twFilter, selectedMonth]);
+
+  const groupedMonthlyLists = useMemo(() => {
+    const groups: {
+      key: string;
+      bulan: string;
+      triwulan: Triwulan;
+      budgetItemId: string;
+      rows: HonorRecipient[];
+    }[] = [];
+    visibleRecipients.forEach((hr) => {
+      const bKey = hr.bulan || `TW-${hr.triwulan}`;
+      const key = `${bKey}__${hr.budgetItemId}`;
+      const existing = groups.find((g) => g.key === key);
+      if (existing) {
+        existing.rows.push(hr);
+      } else {
+        groups.push({
+          key,
+          bulan: hr.bulan || '',
+          triwulan: hr.triwulan,
+          budgetItemId: hr.budgetItemId,
+          rows: [hr],
+        });
+      }
     });
-  }, [honorRecipients, selectedItemId, twFilter]);
+    return groups;
+  }, [visibleRecipients]);
 
   const targetPaguHonor = useMemo(() => {
     const relevantItems =
@@ -86,17 +145,30 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
 
     let sum = 0;
     relevantItems.forEach((item) => {
-      const tws: Triwulan[] = twFilter === 'all' ? [1, 2, 3, 4] : [twFilter];
-      tws.forEach((tw) => {
-        const bkuOut = transactions
-          .filter((t) => t.jenis === 'pengeluaran' && t.budgetItemId === item.id && t.triwulan === tw)
+      if (selectedMonth !== 'all') {
+        const monthOut = transactions
+          .filter(
+            (t) =>
+              t.jenis === 'pengeluaran' &&
+              t.budgetItemId === item.id &&
+              (twFilter === 'all' || t.triwulan === twFilter) &&
+              (t.bulanKewajiban || t.tanggal.slice(0, 7)) === selectedMonth
+          )
           .reduce((s, t) => s + t.nominal, 0);
-        const paguTw = item[`tw${tw}` as 'tw1' | 'tw2' | 'tw3' | 'tw4'];
-        sum += bkuOut > 0 ? bkuOut : paguTw;
-      });
+        sum += monthOut;
+      } else {
+        const tws: Triwulan[] = twFilter === 'all' ? [1, 2, 3, 4] : [twFilter];
+        tws.forEach((tw) => {
+          const bkuOut = transactions
+            .filter((t) => t.jenis === 'pengeluaran' && t.budgetItemId === item.id && t.triwulan === tw)
+            .reduce((s, t) => s + t.nominal, 0);
+          const paguTw = item[`tw${tw}` as 'tw1' | 'tw2' | 'tw3' | 'tw4'];
+          sum += bkuOut > 0 ? bkuOut : paguTw;
+        });
+      }
     });
     return sum;
-  }, [honorItems, selectedItemId, twFilter, transactions]);
+  }, [honorItems, selectedItemId, twFilter, selectedMonth, transactions]);
 
   const totalBruto = visibleRecipients.reduce((s, r) => s + r.jumlahBruto, 0);
   const totalPph = visibleRecipients.reduce((s, r) => s + r.pphNominal, 0);
@@ -122,21 +194,27 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
       selectedItemId !== 'all'
         ? honorItems.find((i) => i.id === selectedItemId) || honorItems[0]
         : honorItems[0];
-    const tw: Triwulan = twFilter === 'all' ? 1 : twFilter;
+    const targetBulan =
+      selectedMonth !== 'all'
+        ? selectedMonth
+        : availableMonths[0] || `2026-${String(((twFilter === 'all' ? 1 : twFilter) - 1) * 3 + 1).padStart(2, '0')}`;
+    const monthNum = parseInt(targetBulan.split('-')[1] || '1', 10);
+    const tw = (Math.min(4, Math.max(1, Math.ceil(monthNum / 3))) || 1) as Triwulan;
     setEditingRec(null);
     setFormState({
       budgetItemId: activeItem?.id || '',
       triwulan: tw,
+      bulan: targetBulan,
       nama: '',
       jabatan: 'Guru / Pelaksana Kegiatan',
       golongan: 'Non-ASN',
-      rincianVolume: '3 Bulan',
+      rincianVolume: `1 Bulan (${formatBulanTahunIndo(targetBulan)})`,
       satuanNominal: 150_000,
-      jumlahVolume: 3,
-      jumlahBruto: 450_000,
+      jumlahVolume: 1,
+      jumlahBruto: 150_000,
       tarifPphPercent: 0,
       pphNominal: 0,
-      jumlahNetto: 450_000,
+      jumlahNetto: 150_000,
     });
     setIsFormOpen(true);
   };
@@ -146,6 +224,7 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
     setFormState({
       budgetItemId: rec.budgetItemId,
       triwulan: rec.triwulan,
+      bulan: rec.bulan || `2026-${String((rec.triwulan - 1) * 3 + 1).padStart(2, '0')}`,
       nama: rec.nama,
       jabatan: rec.jabatan,
       golongan: rec.golongan,
@@ -196,11 +275,11 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
           <button
             type="button"
             disabled={visibleRecipients.length === 0}
-            onClick={() => onExportHonorPdf(selectedItemId, twFilter)}
+            onClick={() => onExportHonorPdf(selectedItemId, twFilter, selectedMonth)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileText className="w-3.5 h-3.5" />
-            Ekspor PDF Daftar Tanda Tangan Honor
+            Ekspor PDF Daftar Honor Per Bulan
           </button>
         </div>
       </div>
@@ -290,19 +369,26 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Triwulan</label>
-              <select
-                value={formState.triwulan}
-                onChange={(e) =>
-                  setFormState({ ...formState, triwulan: Number(e.target.value) as Triwulan })
-                }
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value={1}>Triwulan 1</option>
-                <option value={2}>Triwulan 2</option>
-                <option value={3}>Triwulan 3</option>
-                <option value={4}>Triwulan 4</option>
-              </select>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bulan Penerimaan Honor
+              </label>
+              <input
+                type="month"
+                value={formState.bulan || ''}
+                onChange={(e) => {
+                  const ym = e.target.value;
+                  const monthNum = parseInt(ym.split('-')[1] || '1', 10);
+                  const derivedTw = (Math.min(4, Math.max(1, Math.ceil(monthNum / 3))) || 1) as Triwulan;
+                  setFormState({
+                    ...formState,
+                    bulan: ym,
+                    triwulan: derivedTw,
+                    rincianVolume: `1 Bulan (${formatBulanTahunIndo(ym)})`,
+                  });
+                }}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                required
+              />
             </div>
 
             <div>
@@ -428,20 +514,38 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
       )}
 
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs font-medium text-slate-600">Pilih Jenis Honor:</label>
-          <select
-            value={selectedItemId}
-            onChange={(e) => setSelectedItemId(e.target.value)}
-            className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-          >
-            <option value="all">Semua Jenis Honorarium ({honorItems.length} Kegiatan)</option>
-            {honorItems.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.uraian} — {formatRupiah(h.jumlah)}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-600">Jenis Honor:</label>
+            <select
+              value={selectedItemId}
+              onChange={(e) => setSelectedItemId(e.target.value)}
+              className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+            >
+              <option value="all">Semua Jenis Honorarium ({honorItems.length} Kegiatan)</option>
+              {honorItems.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.uraian} — {formatRupiah(h.jumlah)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-600">Bulan:</label>
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+            >
+              <option value="all">Semua Bulan ({availableMonths.length} Bulan)</option>
+              {availableMonths.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatBulanTahunIndo(ym)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
@@ -469,8 +573,8 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
               <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
                 <th className="py-3 px-3 text-center font-semibold w-10">No.</th>
                 <th className="py-3 px-4 text-left font-semibold min-w-[190px]">Nama Penerima</th>
-                <th className="py-3 px-3 text-left font-semibold min-w-[180px]">Jabatan & Kegiatan</th>
-                <th className="py-3 px-3 text-center font-semibold">TW</th>
+                <th className="py-3 px-3 text-left font-semibold min-w-[180px]">Jabatan &amp; Kegiatan</th>
+                <th className="py-3 px-3 text-left font-semibold whitespace-nowrap">Bulan</th>
                 <th className="py-3 px-3 text-left font-semibold whitespace-nowrap">Volume</th>
                 <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Satuan (Rp)</th>
                 <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Jumlah Bruto</th>
@@ -481,73 +585,109 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {visibleRecipients.length === 0 ? (
+              {groupedMonthlyLists.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="py-10 text-center text-slate-500">
-                    Tidak ada daftar penerima honor pada kombinasi kegiatan dan Triwulan ini.
+                    Tidak ada daftar penerima honor pada kombinasi kegiatan, bulan, dan Triwulan ini.
                   </td>
                 </tr>
               ) : (
-                visibleRecipients.map((row, idx) => {
-                  const itemObj = budgetItems.find((b) => b.id === row.budgetItemId);
-                  const num = idx + 1;
+                groupedMonthlyLists.map((grp) => {
+                  const itemObj = budgetItems.find((b) => b.id === grp.budgetItemId);
+                  const grpBruto = grp.rows.reduce((s, r) => s + r.jumlahBruto, 0);
+                  const grpNetto = grp.rows.reduce((s, r) => s + r.jumlahNetto, 0);
+                  const bulanText = grp.bulan
+                    ? formatBulanTahunIndo(grp.bulan)
+                    : `Triwulan ${grp.triwulan}`;
+
                   return (
-                    <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-3 text-center font-mono tabular-nums text-slate-500">
-                        {num}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="font-medium text-slate-900">{row.nama}</div>
-                        <div className="text-[11px] text-slate-500">{row.golongan}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="text-slate-800">{row.jabatan}</div>
-                        <div className="text-[11px] text-slate-500">{itemObj?.uraian}</div>
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-mono text-slate-700">
-                        TW {row.triwulan}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">{row.rincianVolume}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                        {formatRupiah(row.satuanNominal, false)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900">
-                        {formatRupiah(row.jumlahBruto, false)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                        {row.pphNominal > 0 ? formatRupiah(row.pphNominal, false) : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-blue-900">
-                        {formatRupiah(row.jumlahNetto, false)}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400">
-                        {num % 2 === 1 ? (
-                          <span>{num}. ....................</span>
-                        ) : (
-                          <span className="pl-6">{num}. ....................</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(row)}
-                            title="Sunting Penerima"
-                            className="p-1.5 text-slate-500 hover:text-blue-900 hover:bg-slate-100 rounded"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteRecipient(row.id)}
-                            title="Hapus Baris"
-                            className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                    <React.Fragment key={grp.key}>
+                      <tr className="bg-blue-50/70 border-t border-slate-200 font-semibold text-slate-900">
+                        <td colSpan={6} className="py-2 px-4 text-xs">
+                          <span>{bulanText}</span>
+                          <span className="mx-2 text-slate-400">·</span>
+                          <span className="text-blue-950">{itemObj?.uraian || 'Honorarium'}</span>
+                          <span className="ml-2 text-[11px] font-normal text-slate-500">
+                            (TW {grp.triwulan} · {grp.rows.length} penerima)
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-xs">
+                          {formatRupiah(grpBruto, false)}
+                        </td>
+                        <td className="py-2 px-3" />
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-xs text-blue-900">
+                          {formatRupiah(grpNetto, false)}
+                        </td>
+                        <td colSpan={2} className="py-2 px-3" />
+                      </tr>
+
+                      {grp.rows.map((row, idx) => {
+                        const num = idx + 1;
+                        return (
+                          <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-2.5 px-3 text-center font-mono tabular-nums text-slate-500">
+                              {num}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="font-medium text-slate-900">{row.nama}</div>
+                              <div className="text-[11px] text-slate-500">{row.golongan}</div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="text-slate-800">{row.jabatan}</div>
+                              <div className="text-[11px] text-slate-500">{itemObj?.uraian}</div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              <div className="font-medium">
+                                {row.bulan ? formatBulanTahunIndo(row.bulan) : `TW ${row.triwulan}`}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                TW {row.triwulan}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600">{row.rincianVolume}</td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                              {formatRupiah(row.satuanNominal, false)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900">
+                              {formatRupiah(row.jumlahBruto, false)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                              {row.pphNominal > 0 ? formatRupiah(row.pphNominal, false) : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-blue-900">
+                              {formatRupiah(row.jumlahNetto, false)}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400">
+                              {num % 2 === 1 ? (
+                                <span>{num}. ....................</span>
+                              ) : (
+                                <span className="pl-6">{num}. ....................</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditForm(row)}
+                                  title="Sunting Penerima"
+                                  className="p-1.5 text-slate-500 hover:text-blue-900 hover:bg-slate-100 rounded"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteRecipient(row.id)}
+                                  title="Hapus Baris"
+                                  className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })
               )}

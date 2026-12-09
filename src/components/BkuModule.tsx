@@ -1,38 +1,53 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CalendarClock,
   FileText,
   Pencil,
   Plus,
   Receipt,
+  RefreshCw,
   Search,
   Trash2,
 } from 'lucide-react';
 import {
   BkuTransaction,
   BudgetItem,
+  SchoolProfile,
   Triwulan,
   TriwulanFilter,
 } from '../types/lpj';
-import { formatRupiah } from '../utils/formatters';
+import {
+  formatBulanTahunIndo,
+  formatRupiah,
+  getDisbursementDateForTw,
+  isKwitansiLunasBayar,
+} from '../utils/formatters';
 
 interface BkuModuleProps {
+  school: SchoolProfile;
   budgetItems: BudgetItem[];
   transactions: BkuTransaction[];
   twFilter: TriwulanFilter;
   onChangeTwFilter: (tw: TriwulanFilter) => void;
   onSaveTransaction: (tx: BkuTransaction) => void;
   onDeleteTransaction: (id: string) => void;
+  onUpdateDisbursementDatesAndResync: (
+    nextSchool: SchoolProfile,
+    targetTws?: Triwulan[]
+  ) => void;
   onOpenKwitansiForTx: (txId: string) => void;
   onExportBkuPdf: () => void;
 }
 
 export const BkuModule: React.FC<BkuModuleProps> = ({
+  school,
   budgetItems,
   transactions,
   twFilter,
   onChangeTwFilter,
   onSaveTransaction,
   onDeleteTransaction,
+  onUpdateDisbursementDatesAndResync,
   onOpenKwitansiForTx,
   onExportBkuPdf,
 }) => {
@@ -40,6 +55,28 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
   const [jenisFilter, setJenisFilter] = useState<'all' | 'penerimaan' | 'pengeluaran'>('all');
   const [editingTx, setEditingTx] = useState<BkuTransaction | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [disbSavedNotice, setDisbSavedNotice] = useState(false);
+
+  const [disbDraft, setDisbDraft] = useState({
+    tanggalPencairanTw1: school.tanggalPencairanTw1,
+    tanggalPencairanTw2: school.tanggalPencairanTw2,
+    tanggalPencairanTw3: school.tanggalPencairanTw3,
+    tanggalPencairanTw4: school.tanggalPencairanTw4,
+  });
+
+  useEffect(() => {
+    setDisbDraft({
+      tanggalPencairanTw1: school.tanggalPencairanTw1,
+      tanggalPencairanTw2: school.tanggalPencairanTw2,
+      tanggalPencairanTw3: school.tanggalPencairanTw3,
+      tanggalPencairanTw4: school.tanggalPencairanTw4,
+    });
+  }, [
+    school.tanggalPencairanTw1,
+    school.tanggalPencairanTw2,
+    school.tanggalPencairanTw3,
+    school.tanggalPencairanTw4,
+  ]);
 
   const defaultTw: Triwulan = twFilter === 'all' ? 1 : twFilter;
   const [formState, setFormState] = useState<Omit<BkuTransaction, 'id'>>({
@@ -56,6 +93,9 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
     rincianKwitansi: '',
     pph21: 0,
     ppn: 0,
+    bulanKewajiban: `2026-0${defaultTw * 3}`,
+    isRapel: false,
+    statusLunasBayar: 'auto',
   });
 
   const sortedAll = useMemo(() => {
@@ -114,9 +154,10 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
   const openNewForm = () => {
     const tw: Triwulan = twFilter === 'all' ? 1 : twFilter;
     const monthStr = String(tw * 3).padStart(2, '0');
+    const yearStr = school.tahunAnggaran || '2026';
     setEditingTx(null);
     setFormState({
-      tanggal: `2026-${monthStr}-25`,
+      tanggal: `${yearStr}-${monthStr}-25`,
       triwulan: tw,
       noBukti: `BKU-TW${tw}-${String(periodLedgerRows.length + 1).padStart(3, '0')}`,
       kodeRekening: budgetItems[0]?.kodeRekening || '5.1.02.02.01.0000',
@@ -129,6 +170,9 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
       rincianKwitansi: '',
       pph21: 0,
       ppn: 0,
+      bulanKewajiban: `${yearStr}-${monthStr}`,
+      isRapel: false,
+      statusLunasBayar: 'auto',
     });
     setIsFormOpen(true);
   };
@@ -149,6 +193,9 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
       rincianKwitansi: tx.rincianKwitansi,
       pph21: tx.pph21,
       ppn: tx.ppn,
+      bulanKewajiban: tx.bulanKewajiban || tx.tanggal.slice(0, 7),
+      isRapel: tx.isRapel || false,
+      statusLunasBayar: tx.statusLunasBayar || 'auto',
     });
     setIsFormOpen(true);
   };
@@ -156,10 +203,21 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formState.uraian.trim() || formState.nominal <= 0) return;
+    const disbDate = getDisbursementDateForTw(formState.triwulan, school, transactions);
+    const disbYm = disbDate.slice(0, 7);
+    const ym = formState.bulanKewajiban || formState.tanggal.slice(0, 7);
+    const computedRapel = Boolean(
+      formState.jenis === 'pengeluaran' && ym && disbYm && ym < disbYm
+    );
+
     onSaveTransaction({
       ...formState,
       id: editingTx ? editingTx.id : `bku-custom-${Date.now()}`,
       budgetItemId: formState.jenis === 'pengeluaran' ? formState.budgetItemId : undefined,
+      bulanKewajiban: formState.jenis === 'pengeluaran' ? ym : undefined,
+      isRapel: formState.jenis === 'pengeluaran' ? computedRapel : undefined,
+      statusLunasBayar:
+        formState.jenis === 'pengeluaran' ? formState.statusLunasBayar || 'auto' : undefined,
     });
     setIsFormOpen(false);
     setEditingTx(null);
@@ -247,6 +305,80 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
         </div>
       </div>
 
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-xs font-semibold text-slate-900 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-blue-900 shrink-0" />
+              Jadwal Pencairan Dana BOS Masuk Rekening (Aturan Rapel &amp; Lunas Bayar)
+            </h2>
+            <p className="text-[11px] text-slate-600">
+              Jika dana masuk bukan di Januari (misal Maret), bulan yang terlewat otomatis dirapel setelah tanggal dana masuk dengan tulisan &ldquo;Lunas Bayar&rdquo;, sedangkan pengeluaran setelah dana masuk dicetak tanpa tulisan &ldquo;Lunas Bayar&rdquo;.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {disbSavedNotice && (
+              <span className="text-[11px] font-medium text-emerald-700">
+                Tanggal pengeluaran otomatis disesuaikan setelah dana masuk
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateDisbursementDatesAndResync(
+                  {
+                    ...school,
+                    ...disbDraft,
+                  },
+                  [1, 2, 3, 4]
+                );
+                setDisbSavedNotice(true);
+                setTimeout(() => setDisbSavedNotice(false), 3000);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sesuaikan Semua Tanggal
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          {(
+            [
+              { tw: 1 as Triwulan, key: 'tanggalPencairanTw1', label: 'Dana Masuk TW 1' },
+              { tw: 2 as Triwulan, key: 'tanggalPencairanTw2', label: 'Dana Masuk TW 2' },
+              { tw: 3 as Triwulan, key: 'tanggalPencairanTw3', label: 'Dana Masuk TW 3' },
+              { tw: 4 as Triwulan, key: 'tanggalPencairanTw4', label: 'Dana Masuk TW 4' },
+            ] as const
+          ).map((field) => (
+            <div key={field.key}>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                {field.label}
+              </label>
+              <input
+                type="date"
+                value={disbDraft[field.key]}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextDraft = { ...disbDraft, [field.key]: val };
+                  setDisbDraft(nextDraft);
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                    onUpdateDisbursementDatesAndResync(
+                      { ...school, ...nextDraft },
+                      [field.tw]
+                    );
+                    setDisbSavedNotice(true);
+                    setTimeout(() => setDisbSavedNotice(false), 3000);
+                  }
+                }}
+                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50/50"
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+
       {isFormOpen && (
         <form
           onSubmit={handleSubmit}
@@ -306,7 +438,9 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Buku</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Tanggal Buku / Pembayaran
+              </label>
               <input
                 type="date"
                 value={formState.tanggal}
@@ -425,6 +559,46 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   />
                 </div>
+              </div>
+            </div>
+          )}
+
+          {formState.jenis === 'pengeluaran' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Bulan Kewajiban / Kegiatan (Untuk Deteksi Rapel)
+                </label>
+                <input
+                  type="month"
+                  value={formState.bulanKewajiban || formState.tanggal.slice(0, 7)}
+                  onChange={(e) =>
+                    setFormState({ ...formState, bulanKewajiban: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tulisan &ldquo;Lunas Bayar&rdquo; di Kwitansi
+                </label>
+                <select
+                  value={formState.statusLunasBayar || 'auto'}
+                  onChange={(e) =>
+                    setFormState({
+                      ...formState,
+                      statusLunasBayar: e.target.value as
+                        | 'auto'
+                        | 'lunas_bayar'
+                        | 'tanpa_lunas_bayar',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="auto">Otomatis (Lunas Bayar jika bulan terlewat / rapel)</option>
+                  <option value="lunas_bayar">Tampilkan &ldquo;Lunas Bayar&rdquo;</option>
+                  <option value="tanpa_lunas_bayar">Tanpa Tulisan &ldquo;Lunas Bayar&rdquo;</option>
+                </select>
               </div>
             </div>
           )}
@@ -577,6 +751,18 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
                       <div className="font-medium text-slate-900">{row.uraian}</div>
                       <div className="text-[11px] text-slate-500">
                         TW {row.triwulan} · {row.penerima}
+                        {row.jenis === 'pengeluaran' && (
+                          <>
+                            {' · '}
+                            {isKwitansiLunasBayar(row, school, transactions) ? (
+                              <span className="font-medium text-blue-900">
+                                Rapel {formatBulanTahunIndo(row.bulanKewajiban) || ''} (Lunas Bayar)
+                              </span>
+                            ) : (
+                              <span>Tanpa Lunas Bayar</span>
+                            )}
+                          </>
+                        )}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-800 font-medium">

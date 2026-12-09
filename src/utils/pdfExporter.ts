@@ -9,9 +9,11 @@ import {
   TriwulanFilter,
 } from '../types/lpj';
 import {
+  formatBulanTahunIndo,
   formatRupiah,
   formatTanggalIndo,
   getTriwulanLabel,
+  isKwitansiLunasBayar,
   terbilangRupiah,
 } from './formatters';
 
@@ -415,7 +417,8 @@ function drawSingleKwitansi(
   doc: jsPDF,
   school: SchoolProfile,
   tx: BkuTransaction,
-  topY: number
+  topY: number,
+  allTransactions: BkuTransaction[] = []
 ): void {
   const x = 14;
   const w = 182;
@@ -483,6 +486,8 @@ function drawSingleKwitansi(
   const payLines = doc.splitTextToSize(pembayaranText, 127);
   doc.text(payLines, valX, topY + 57);
 
+  const lunasBayar = isKwitansiLunasBayar(tx, school, allTransactions);
+
   doc.setFillColor(226, 232, 240);
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.4);
@@ -491,12 +496,31 @@ function drawSingleKwitansi(
   doc.setFontSize(10.5);
   doc.text(`Jumlah: ${formatRupiah(tx.nominal)}`, labelX + 4, topY + 79);
 
+  if (lunasBayar) {
+    doc.setDrawColor(30, 58, 138);
+    doc.setLineWidth(0.5);
+    doc.rect(labelX + 68, topY + 72, 42, 11);
+    doc.setTextColor(30, 58, 138);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text('LUNAS BAYAR', labelX + 89, topY + 76.6, { align: 'center' });
+    if (tx.bulanKewajiban) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.text(`Rapel ${formatBulanTahunIndo(tx.bulanKewajiban)}`, labelX + 89, topY + 80.8, {
+        align: 'center',
+      });
+    }
+    doc.setTextColor(15, 23, 42);
+    doc.setDrawColor(15, 23, 42);
+  }
+
   if (tx.pph21 > 0 || tx.ppn > 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.text(
-      `Potongan Pajak — PPh 21: ${formatRupiah(tx.pph21)} | PPN: ${formatRupiah(tx.ppn)}`,
-      labelX + 70,
+      `PPh 21: ${formatRupiah(tx.pph21)} | PPN: ${formatRupiah(tx.ppn)}`,
+      labelX + (lunasBayar ? 114 : 70),
       topY + 78.5
     );
   }
@@ -511,7 +535,13 @@ function drawSingleKwitansi(
   doc.text('Setuju Dibayar,', col1, sigTop);
   doc.text('Kepala Sekolah / Madrasah', col1, sigTop + 4);
 
-  doc.text(`Lunas Dibayar, ${formatTanggalIndo(tx.tanggal)}`, col2, sigTop);
+  if (lunasBayar) {
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Lunas Bayar, ${formatTanggalIndo(tx.tanggal)}`, col2, sigTop);
+    doc.setFont('helvetica', 'normal');
+  } else {
+    doc.text(`${school.kota}, ${formatTanggalIndo(tx.tanggal)}`, col2, sigTop);
+  }
   doc.text('Bendahara Dana BOS', col2, sigTop + 4);
 
   doc.text(`${school.kota}, ${formatTanggalIndo(tx.tanggal)}`, col3, sigTop);
@@ -535,20 +565,22 @@ function drawSingleKwitansi(
 export function exportKwitansiPdf(
   school: SchoolProfile,
   transactions: BkuTransaction[],
-  filenameLabel = 'Semua'
+  filenameLabel = 'Semua',
+  allTransactions?: BkuTransaction[]
 ): void {
   const expenses = transactions
     .filter((t) => t.jenis === 'pengeluaran')
     .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
   if (expenses.length === 0) return;
 
+  const refList = allTransactions || transactions;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   expenses.forEach((tx, idx) => {
     if (idx > 0 && idx % 2 === 0) {
       doc.addPage('a4', 'portrait');
     }
     const topY = idx % 2 === 0 ? 14 : 154;
-    drawSingleKwitansi(doc, school, tx, topY);
+    drawSingleKwitansi(doc, school, tx, topY, refList);
 
     if (idx % 2 === 0 && idx + 1 < expenses.length) {
       doc.setDrawColor(148, 163, 184);
@@ -567,17 +599,24 @@ function appendHonorTablesSection(
   budgetItems: BudgetItem[],
   honorRecipients: HonorRecipient[],
   filterBudgetId: string | 'all',
-  twFilter: TriwulanFilter
+  twFilter: TriwulanFilter,
+  monthFilter: string | 'all' = 'all',
+  transactions: BkuTransaction[] = []
 ): void {
   const filtered = honorRecipients.filter((hr) => {
     const matchItem = filterBudgetId === 'all' || hr.budgetItemId === filterBudgetId;
     const matchTw = twFilter === 'all' || hr.triwulan === twFilter;
-    return matchItem && matchTw;
+    const matchMonth = monthFilter === 'all' || hr.bulan === monthFilter;
+    return matchItem && matchTw && matchMonth;
   });
 
-  const groups = new Map<string, { item: BudgetItem | undefined; tw: Triwulan; rows: HonorRecipient[] }>();
+  const groups = new Map<
+    string,
+    { item: BudgetItem | undefined; tw: Triwulan; bulan: string; rows: HonorRecipient[] }
+  >();
   filtered.forEach((hr) => {
-    const key = `${hr.budgetItemId}__${hr.triwulan}`;
+    const monthKey = hr.bulan || `tw${hr.triwulan}`;
+    const key = `${hr.budgetItemId}__${monthKey}`;
     const existing = groups.get(key);
     if (existing) {
       existing.rows.push(hr);
@@ -585,12 +624,19 @@ function appendHonorTablesSection(
       groups.set(key, {
         item: budgetItems.find((b) => b.id === hr.budgetItemId),
         tw: hr.triwulan,
+        bulan: hr.bulan || '',
         rows: [hr],
       });
     }
   });
 
-  const groupList = Array.from(groups.values()).sort((a, b) => a.tw - b.tw);
+  const groupList = Array.from(groups.values()).sort((a, b) => {
+    const mCmp = (a.bulan || '').localeCompare(b.bulan || '');
+    if (mCmp !== 0) return mCmp;
+    if (a.tw !== b.tw) return a.tw - b.tw;
+    return (a.item?.uraian || '').localeCompare(b.item?.uraian || '');
+  });
+
   groupList.forEach((grp, gIdx) => {
     if (gIdx > 0) {
       doc.addPage('a4', 'landscape');
@@ -598,11 +644,14 @@ function appendHonorTablesSection(
     const yAfterKop = drawKopSurat(doc, school, 13);
     const pageWidth = doc.internal.pageSize.getWidth();
     const titleHonor = grp.item?.uraian || 'Honorarium Kegiatan BOS';
+    const bulanLabel = grp.bulan ? formatBulanTahunIndo(grp.bulan) : '';
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
     doc.text(
-      `DAFTAR PENERIMAAN HONORARIUM — ${titleHonor.toUpperCase()}`,
+      `DAFTAR PENERIMAAN HONORARIUM — ${titleHonor.toUpperCase()}${
+        bulanLabel ? ` (${bulanLabel.toUpperCase()})` : ''
+      }`,
       pageWidth / 2,
       yAfterKop,
       { align: 'center' }
@@ -610,7 +659,7 @@ function appendHonorTablesSection(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.8);
     doc.text(
-      `${getTriwulanLabel(grp.tw)}  |  Tahun Anggaran ${school.tahunAnggaran}  |  Kode Rekening: ${grp.item?.kodeRekening || '-'}`,
+      `${bulanLabel ? `Bulan ${bulanLabel} (${getTriwulanLabel(grp.tw)})` : getTriwulanLabel(grp.tw)}  |  Tahun Anggaran ${school.tahunAnggaran}  |  Kode Rekening: ${grp.item?.kodeRekening || '-'}`,
       pageWidth / 2,
       yAfterKop + 4.5,
       { align: 'center' }
@@ -705,9 +754,20 @@ function appendHonorTablesSection(
       },
     });
 
+    const matchingTx = transactions.find(
+      (t) =>
+        t.jenis === 'pengeluaran' &&
+        t.budgetItemId === grp.item?.id &&
+        t.triwulan === grp.tw &&
+        (!grp.bulan || (t.bulanKewajiban || t.tanggal.slice(0, 7)) === grp.bulan)
+    );
+    const signDate = matchingTx
+      ? formatTanggalIndo(matchingTx.tanggal)
+      : getReportDateForFilter(school, grp.tw);
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const finalY = (doc as any).lastAutoTable?.finalY || 130;
-    drawSignatureBlock(doc, school, finalY + 9, getReportDateForFilter(school, grp.tw));
+    drawSignatureBlock(doc, school, finalY + 9, signDate);
   });
 }
 
@@ -716,11 +776,27 @@ export function exportHonorPdf(
   budgetItems: BudgetItem[],
   honorRecipients: HonorRecipient[],
   filterBudgetId: string | 'all',
-  twFilter: TriwulanFilter
+  twFilter: TriwulanFilter,
+  monthFilter: string | 'all' = 'all',
+  transactions: BkuTransaction[] = []
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  appendHonorTablesSection(doc, school, budgetItems, honorRecipients, filterBudgetId, twFilter);
-  const suffix = twFilter === 'all' ? 'TW1-4' : `TW${twFilter}`;
+  appendHonorTablesSection(
+    doc,
+    school,
+    budgetItems,
+    honorRecipients,
+    filterBudgetId,
+    twFilter,
+    monthFilter,
+    transactions
+  );
+  const suffix =
+    monthFilter !== 'all'
+      ? monthFilter
+      : twFilter === 'all'
+      ? 'Per_Bulan_TW1-4'
+      : `Per_Bulan_TW${twFilter}`;
   doc.save(`Daftar_Penerimaan_Honor_${suffix}_${school.tahunAnggaran}.pdf`);
 }
 
@@ -820,7 +896,16 @@ export function exportCompleteLpjBundlePdf(
   );
   if (relevantHonor.length > 0) {
     doc.addPage('a4', 'landscape');
-    appendHonorTablesSection(doc, school, budgetItems, honorRecipients, 'all', twFilter);
+    appendHonorTablesSection(
+      doc,
+      school,
+      budgetItems,
+      honorRecipients,
+      'all',
+      twFilter,
+      'all',
+      transactions
+    );
   }
 
   const relevantExpenses = transactions
@@ -832,7 +917,7 @@ export function exportCompleteLpjBundlePdf(
       doc.addPage('a4', 'portrait');
     }
     const topY = idx % 2 === 0 ? 14 : 154;
-    drawSingleKwitansi(doc, school, tx, topY);
+    drawSingleKwitansi(doc, school, tx, topY, transactions);
     if (idx % 2 === 0 && idx + 1 < relevantExpenses.length) {
       doc.setDrawColor(148, 163, 184);
       doc.setLineDashPattern([2, 2], 0);

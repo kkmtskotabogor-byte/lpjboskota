@@ -26,6 +26,7 @@ import {
   INITIAL_BUDGET_ITEMS,
   INITIAL_GENERATED,
   INITIAL_SCHOOL_PROFILE,
+  rescheduleTransactionsForDisbursement,
 } from './data/initialLpjData';
 import { runAutomaticValidation } from './utils/validationEngine';
 import {
@@ -36,7 +37,13 @@ import {
   exportRkasPdf,
 } from './utils/pdfExporter';
 import { exportBudgetTemplateExcel } from './utils/excelService';
-import { formatRupiah } from './utils/formatters';
+import {
+  addDaysIso,
+  formatBulanTahunIndo,
+  formatRupiah,
+  formatTanggalIndo,
+  getDisbursementDateForTw,
+} from './utils/formatters';
 import { RingkasanDashboard } from './components/RingkasanDashboard';
 import { AnggaranModule } from './components/AnggaranModule';
 import { BkuModule } from './components/BkuModule';
@@ -47,7 +54,8 @@ import {
   ValidasiModule,
 } from './components/ValidasiAndSettings';
 
-const STORAGE_KEY = 'silpj_bos_workspace_v1';
+const STORAGE_KEY = 'silpj_bos_workspace_v3';
+const PREV_STORAGE_KEYS = ['silpj_bos_workspace_v2', 'silpj_bos_workspace_v1'];
 
 interface StoredWorkspace {
   school: SchoolProfile;
@@ -56,13 +64,49 @@ interface StoredWorkspace {
   honorRecipients: HonorRecipient[];
 }
 
+function getDisbursementMap(school: SchoolProfile): Record<Triwulan, string> {
+  return {
+    1: school.tanggalPencairanTw1,
+    2: school.tanggalPencairanTw2,
+    3: school.tanggalPencairanTw3,
+    4: school.tanggalPencairanTw4,
+  };
+}
+
 function loadInitialWorkspace(): StoredWorkspace {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StoredWorkspace;
       if (parsed && Array.isArray(parsed.budgetItems) && parsed.school) {
-        return parsed;
+        return {
+          ...parsed,
+          school: { ...INITIAL_SCHOOL_PROFILE, ...parsed.school },
+        };
+      }
+    }
+
+    for (const prevKey of PREV_STORAGE_KEYS) {
+      const legacyRaw = localStorage.getItem(prevKey);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw) as StoredWorkspace;
+        if (legacy && Array.isArray(legacy.budgetItems) && legacy.school) {
+          const mergedSchool: SchoolProfile = {
+            ...INITIAL_SCHOOL_PROFILE,
+            ...legacy.school,
+          };
+          const regenerated = generateBkuAndHonorFromBudget(
+            legacy.budgetItems,
+            mergedSchool.tahunAnggaran,
+            getDisbursementMap(mergedSchool)
+          );
+          return {
+            school: mergedSchool,
+            budgetItems: legacy.budgetItems,
+            transactions: regenerated.transactions,
+            honorRecipients: regenerated.honorRecipients,
+          };
+        }
       }
     }
   } catch {
@@ -112,9 +156,15 @@ export default function App() {
       runAutomaticValidation(
         workspace.budgetItems,
         workspace.transactions,
-        workspace.honorRecipients
+        workspace.honorRecipients,
+        workspace.school
       ),
-    [workspace.budgetItems, workspace.transactions, workspace.honorRecipients]
+    [
+      workspace.budgetItems,
+      workspace.transactions,
+      workspace.honorRecipients,
+      workspace.school,
+    ]
   );
 
   const errorCount = validationIssues.filter((v) => v.severity === 'error').length;
@@ -127,7 +177,8 @@ export default function App() {
     if (autoSyncBkuAndHonor) {
       const regenerated = generateBkuAndHonorFromBudget(
         items,
-        workspace.school.tahunAnggaran
+        workspace.school.tahunAnggaran,
+        getDisbursementMap(workspace.school)
       );
       setWorkspace((prev) => ({
         ...prev,
@@ -143,16 +194,48 @@ export default function App() {
     }
   };
 
+  const handleUpdateDisbursementDatesAndResync = (
+    nextSchool: SchoolProfile,
+    targetTws?: Triwulan[]
+  ) => {
+    setWorkspace((prev) => {
+      const changedTws =
+        targetTws && targetTws.length > 0
+          ? targetTws
+          : ([1, 2, 3, 4] as Triwulan[]).filter(
+              (tw) =>
+                prev.school[`tanggalPencairanTw${tw}`] !==
+                nextSchool[`tanggalPencairanTw${tw}`]
+            );
+      const effectiveTws =
+        changedTws.length > 0 ? changedTws : ([1, 2, 3, 4] as Triwulan[]);
+      const rescheduled = rescheduleTransactionsForDisbursement(
+        prev.transactions,
+        prev.budgetItems,
+        nextSchool,
+        prev.honorRecipients,
+        effectiveTws
+      );
+      return {
+        ...prev,
+        school: nextSchool,
+        transactions: rescheduled.transactions,
+        honorRecipients: rescheduled.honorRecipients,
+      };
+    });
+  };
+
   const handleRequestSyncAll = () => {
     setConfirmModal({
       title: 'Sinkronkan Ulang BKU, Kwitansi & Daftar Honor?',
       description:
-        'Tindakan ini akan menyusun ulang transaksi Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honorarium agar 100% sesuai dengan tabel Anggaran BOS Triwulan 1–4 saat ini.',
+        'Tindakan ini akan menyusun ulang transaksi Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honorarium agar 100% sesuai dengan tabel Anggaran BOS Triwulan 1–4 dan jadwal pencairan dana masuk saat ini.',
       confirmLabel: 'Ya, Sinkronkan Sekarang',
       onConfirm: () => {
         const regenerated = generateBkuAndHonorFromBudget(
           workspace.budgetItems,
-          workspace.school.tahunAnggaran
+          workspace.school.tahunAnggaran,
+          getDisbursementMap(workspace.school)
         );
         setWorkspace((prev) => ({
           ...prev,
@@ -171,7 +254,11 @@ export default function App() {
         'Seluruh perubahan pada Anggaran, Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honor akan dikembalikan sesuai data anggaran awal (Total Pagu Rp 113.250.000).',
       confirmLabel: 'Kembalikan Data Awal',
       onConfirm: () => {
-        const fresh = generateBkuAndHonorFromBudget(INITIAL_BUDGET_ITEMS, '2026');
+        const fresh = generateBkuAndHonorFromBudget(
+          INITIAL_BUDGET_ITEMS,
+          INITIAL_SCHOOL_PROFILE.tahunAnggaran,
+          getDisbursementMap(INITIAL_SCHOOL_PROFILE)
+        );
         setWorkspace({
           school: INITIAL_SCHOOL_PROFILE,
           budgetItems: INITIAL_BUDGET_ITEMS,
@@ -189,6 +276,32 @@ export default function App() {
       const nextTx = exists
         ? prev.transactions.map((t) => (t.id === tx.id ? tx : t))
         : [...prev.transactions, tx];
+
+      if (tx.jenis === 'penerimaan' && /^\d{4}-\d{2}-\d{2}$/.test(tx.tanggal)) {
+        const twKey = `tanggalPencairanTw${tx.triwulan}` as
+          | 'tanggalPencairanTw1'
+          | 'tanggalPencairanTw2'
+          | 'tanggalPencairanTw3'
+          | 'tanggalPencairanTw4';
+        const nextSchool: SchoolProfile = {
+          ...prev.school,
+          [twKey]: tx.tanggal,
+        };
+        const rescheduled = rescheduleTransactionsForDisbursement(
+          nextTx,
+          prev.budgetItems,
+          nextSchool,
+          prev.honorRecipients,
+          [tx.triwulan]
+        );
+        return {
+          ...prev,
+          school: nextSchool,
+          transactions: rescheduled.transactions,
+          honorRecipients: rescheduled.honorRecipients,
+        };
+      }
+
       return {
         ...prev,
         transactions: nextTx,
@@ -261,9 +374,10 @@ export default function App() {
       const targetNominal = item[`tw${tw}` as 'tw1' | 'tw2' | 'tw3' | 'tw4'];
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
-        workspace.school.tahunAnggaran
+        workspace.school.tahunAnggaran,
+        getDisbursementMap(workspace.school)
       );
-      const replacementTx = regeneratedSingle.transactions.find(
+      const replacementTxs = regeneratedSingle.transactions.filter(
         (t) => t.jenis === 'pengeluaran' && t.triwulan === tw
       );
 
@@ -271,8 +385,8 @@ export default function App() {
         const filteredOut = prev.transactions.filter(
           (t) => !(t.jenis === 'pengeluaran' && t.budgetItemId === itemId && t.triwulan === tw)
         );
-        if (targetNominal > 0 && replacementTx) {
-          filteredOut.push(replacementTx);
+        if (targetNominal > 0 && replacementTxs.length > 0) {
+          filteredOut.push(...replacementTxs);
         }
         return { ...prev, transactions: filteredOut };
       });
@@ -283,7 +397,8 @@ export default function App() {
       if (!item) return;
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
-        workspace.school.tahunAnggaran
+        workspace.school.tahunAnggaran,
+        getDisbursementMap(workspace.school)
       );
       const freshHonorRows = regeneratedSingle.honorRecipients.filter(
         (h) => h.budgetItemId === itemId && h.triwulan === tw
@@ -298,6 +413,40 @@ export default function App() {
           ...freshHonorRows,
         ],
       }));
+    } else if (type === 'rapel_tx_after_disbursement') {
+      setWorkspace((prev) => {
+        const targetTx = prev.transactions.find((t) => t.id === payloadId);
+        if (!targetTx) return prev;
+        const disbDate = getDisbursementDateForTw(
+          targetTx.triwulan,
+          prev.school,
+          prev.transactions
+        );
+        const origYm = targetTx.bulanKewajiban || targetTx.tanggal.slice(0, 7);
+        const bulanLabel = formatBulanTahunIndo(origYm);
+        const nextDate = addDaysIso(disbDate, 1);
+
+        return {
+          ...prev,
+          transactions: prev.transactions.map((t) =>
+            t.id === payloadId
+              ? {
+                  ...t,
+                  tanggal: nextDate,
+                  bulanKewajiban: origYm,
+                  isRapel: true,
+                  statusLunasBayar: 'lunas_bayar',
+                  uraian: t.uraian.toLowerCase().includes('rapel')
+                    ? t.uraian
+                    : `${t.uraian} (Rapel ${bulanLabel})`,
+                  rincianKwitansi: t.rincianKwitansi.toLowerCase().includes('rapel')
+                    ? t.rincianKwitansi
+                    : `${t.rincianKwitansi || t.uraian} — Rapel ${bulanLabel} (dibayar setelah dana BOS masuk ${formatTanggalIndo(disbDate)})`,
+                }
+              : t
+          ),
+        };
+      });
     }
   };
 
@@ -510,7 +659,8 @@ export default function App() {
                   workspace.transactions.filter(
                     (t) => twFilter === 'all' || t.triwulan === twFilter
                   ),
-                  twFilter === 'all' ? 'TW1-4' : `TW${twFilter}`
+                  twFilter === 'all' ? 'TW1-4' : `TW${twFilter}`,
+                  workspace.transactions
                 )
               }
               onExportHonorPdf={() =>
@@ -519,7 +669,9 @@ export default function App() {
                   workspace.budgetItems,
                   workspace.honorRecipients,
                   'all',
-                  twFilter
+                  twFilter,
+                  'all',
+                  workspace.transactions
                 )
               }
               onExportExcel={() =>
@@ -554,12 +706,14 @@ export default function App() {
 
           {activeModule === 'bku' && (
             <BkuModule
+              school={workspace.school}
               budgetItems={workspace.budgetItems}
               transactions={workspace.transactions}
               twFilter={twFilter}
               onChangeTwFilter={setTwFilter}
               onSaveTransaction={handleSaveTransaction}
               onDeleteTransaction={handleDeleteTransaction}
+              onUpdateDisbursementDatesAndResync={handleUpdateDisbursementDatesAndResync}
               onOpenKwitansiForTx={(txId) => {
                 setSelectedKwitansiTxId(txId);
                 setActiveModule('kwitansi');
@@ -580,10 +734,10 @@ export default function App() {
               onSelectTx={setSelectedKwitansiTxId}
               onSaveTransaction={handleSaveTransaction}
               onExportSingleKwitansiPdf={(tx) =>
-                exportKwitansiPdf(workspace.school, [tx], tx.noBukti)
+                exportKwitansiPdf(workspace.school, [tx], tx.noBukti, workspace.transactions)
               }
               onExportBatchKwitansiPdf={(list, label) =>
-                exportKwitansiPdf(workspace.school, list, label)
+                exportKwitansiPdf(workspace.school, list, label, workspace.transactions)
               }
             />
           )}
@@ -597,13 +751,15 @@ export default function App() {
               onChangeTwFilter={setTwFilter}
               onSaveRecipient={handleSaveHonorRecipient}
               onDeleteRecipient={handleDeleteHonorRecipient}
-              onExportHonorPdf={(budgetItemId, tw) =>
+              onExportHonorPdf={(budgetItemId, tw, monthFilter) =>
                 exportHonorPdf(
                   workspace.school,
                   workspace.budgetItems,
                   workspace.honorRecipients,
                   budgetItemId,
-                  tw
+                  tw,
+                  monthFilter || 'all',
+                  workspace.transactions
                 )
               }
             />
@@ -620,9 +776,18 @@ export default function App() {
           {activeModule === 'pengaturan' && (
             <PengaturanSekolahModule
               school={workspace.school}
-              onUpdateSchool={(next) =>
-                setWorkspace((prev) => ({ ...prev, school: next }))
-              }
+              onUpdateSchool={(next) => {
+                const changedTws = ([1, 2, 3, 4] as Triwulan[]).filter(
+                  (tw) =>
+                    workspace.school[`tanggalPencairanTw${tw}`] !==
+                    next[`tanggalPencairanTw${tw}`]
+                );
+                if (changedTws.length > 0) {
+                  handleUpdateDisbursementDatesAndResync(next, changedTws);
+                } else {
+                  setWorkspace((prev) => ({ ...prev, school: next }));
+                }
+              }}
               onResetAllDefault={handleResetDefault}
             />
           )}

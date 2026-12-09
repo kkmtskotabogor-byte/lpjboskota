@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { BkuTransaction, BudgetItem, HonorRecipient, SchoolProfile } from '../types/lpj';
-import { parseIndonesianNumber } from './formatters';
+import { formatBulanTahunIndo, parseIndonesianNumber } from './formatters';
 
 export interface ExcelParseResult {
   items: BudgetItem[];
@@ -298,9 +298,10 @@ export function exportBudgetTemplateExcel(
   XLSX.utils.book_append_sheet(wb, wsBku, 'Buku Kas Umum');
 
   const honorRows: (string | number)[][] = [
-    [`DAFTAR PENERIMAAN HONORARIUM — ${school.namaSekolah.toUpperCase()}`],
+    [`DAFTAR PENERIMAAN HONORARIUM PER BULAN — ${school.namaSekolah.toUpperCase()}`],
     [
       'No.',
+      'Bulan',
       'Triwulan',
       'Jenis Honorarium',
       'Nama Penerima',
@@ -313,10 +314,15 @@ export function exportBudgetTemplateExcel(
     ],
   ];
 
-  honorRecipients.forEach((hr, idx) => {
+  const sortedHonor = [...honorRecipients].sort((a, b) =>
+    (a.bulan || '').localeCompare(b.bulan || '')
+  );
+
+  sortedHonor.forEach((hr, idx) => {
     const item = items.find((i) => i.id === hr.budgetItemId);
     honorRows.push([
       idx + 1,
+      hr.bulan ? formatBulanTahunIndo(hr.bulan) : `TW ${hr.triwulan}`,
       `TW ${hr.triwulan}`,
       item?.uraian || 'Honorarium',
       hr.nama,
@@ -332,6 +338,7 @@ export function exportBudgetTemplateExcel(
   const wsHonor = XLSX.utils.aoa_to_sheet(honorRows);
   wsHonor['!cols'] = [
     { wch: 5 },
+    { wch: 16 },
     { wch: 10 },
     { wch: 32 },
     { wch: 28 },

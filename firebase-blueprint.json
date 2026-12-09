@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile for SiLPJ BOS cloud synchronization (owner-only PII isolation).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SchoolProfile": {
+      "title": "SchoolProfile",
+      "description": "School identity, official signatories, report dates, and BOS disbursement dates.",
+      "type": "object",
+      "properties": {
+        "namaSekolah": { "type": "string", "maxLength": 200 },
+        "npsn": { "type": "string", "maxLength": 50 },
+        "statusSekolah": { "type": "string", "maxLength": 150 },
+        "alamat": { "type": "string", "maxLength": 300 },
+        "kota": { "type": "string", "maxLength": 100 },
+        "provinsi": { "type": "string", "maxLength": 100 },
+        "tahunAnggaran": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{4}$" },
+        "sumberDana": { "type": "string", "maxLength": 200 },
+        "nomorSkNphd": { "type": "string", "maxLength": 150 },
+        "kepalaSekolah": { "type": "string", "maxLength": 200 },
+        "nipKepala": { "type": "string", "maxLength": 100 },
+        "bendaharaBos": { "type": "string", "maxLength": 200 },
+        "nipBendahara": { "type": "string", "maxLength": 100 },
+        "tanggalLaporanTw1": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalLaporanTw2": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalLaporanTw3": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalLaporanTw4": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalPencairanTw1": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalPencairanTw2": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalPencairanTw3": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "tanggalPencairanTw4": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+      },
+      "required": [
+        "namaSekolah",
+        "npsn",
+        "statusSekolah",
+        "alamat",
+        "kota",
+        "provinsi",
+        "tahunAnggaran",
+        "sumberDana",
+        "nomorSkNphd",
+        "kepalaSekolah",
+        "nipKepala",
+        "bendaharaBos",
+        "nipBendahara",
+        "tanggalLaporanTw1",
+        "tanggalLaporanTw2",
+        "tanggalLaporanTw3",
+        "tanggalLaporanTw4",
+        "tanggalPencairanTw1",
+        "tanggalPencairanTw2",
+        "tanggalPencairanTw3",
+        "tanggalPencairanTw4"
+      ]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Root LPJ BOS workspace owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "school": {
+          "$ref": "#/entities/SchoolProfile",
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "school", "createdAt", "updatedAt"]
+    },
+    "BudgetItem": {
+      "title": "BudgetItem",
+      "description": "BOS RKAS budget line item across Triwulan 1-4.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryNo": { "type": "string", "maxLength": 20 },
+        "categoryName": { "type": "string", "maxLength": 200 },
+        "kodeRekening": { "type": "string", "maxLength": 100 },
+        "uraian": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "jumlah": { "type": "number" },
+        "keterangan": { "type": "string", "maxLength": 500 },
+        "tw1": { "type": "number" },
+        "tw2": { "type": "number" },
+        "tw3": { "type": "number" },
+        "tw4": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "categoryNo",
+        "categoryName",
+        "kodeRekening",
+        "uraian",
+        "jumlah",
+        "keterangan",
+        "tw1",
+        "tw2",
+        "tw3",
+        "tw4",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BkuTransaction": {
+      "title": "BkuTransaction",
+      "description": "Buku Kas Umum income/expenditure record with rapel and lunas bayar metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tanggal": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "triwulan": {
+          "type": "integer",
+          "enum": [1, 2, 3, 4]
+        },
+        "noBukti": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kodeRekening": { "type": "string", "maxLength": 100 },
+        "uraian": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "jenis": {
+          "type": "string",
+          "enum": ["penerimaan", "pengeluaran"]
+        },
+        "nominal": { "type": "number" },
+        "budgetItemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "penerima": { "type": "string", "maxLength": 200 },
+        "jabatanPenerima": { "type": "string", "maxLength": 200 },
+        "rincianKwitansi": { "type": "string", "maxLength": 1000 },
+        "pph21": { "type": "number" },
+        "ppn": { "type": "number" },
+        "bulanKewajiban": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^$|^[0-9]{4}-[0-9]{2}$"
+        },
+        "isRapel": { "type": "boolean" },
+        "statusLunasBayar": {
+          "type": "string",
+          "enum": ["auto", "lunas_bayar", "tanpa_lunas_bayar"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "tanggal",
+        "triwulan",
+        "noBukti",
+        "kodeRekening",
+        "uraian",
+        "jenis",
+        "nominal",
+        "penerima",
+        "jabatanPenerima",
+        "rincianKwitansi",
+        "pph21",
+        "ppn",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HonorRecipient": {
+      "title": "HonorRecipient",
+      "description": "Monthly honorarium recipient payroll entry linked to a budget item.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "budgetItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "triwulan": {
+          "type": "integer",
+          "enum": [1, 2, 3, 4]
+        },
+        "bulan": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^$|^[0-9]{4}-[0-9]{2}$"
+        },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "jabatan": { "type": "string", "maxLength": 200 },
+        "golongan": { "type": "string", "maxLength": 100 },
+        "rincianVolume": { "type": "string", "maxLength": 200 },
+        "satuanNominal": { "type": "number" },
+        "jumlahVolume": { "type": "number" },
+        "jumlahBruto": { "type": "number" },
+        "tarifPphPercent": { "type": "number" },
+        "pphNominal": { "type": "number" },
+        "jumlahNetto": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "budgetItemId",
+        "triwulan",
+        "nama",
+        "jabatan",
+        "golongan",
+        "rincianVolume",
+        "satuanNominal",
+        "jumlahVolume",
+        "jumlahBruto",
+        "tarifPphPercent",
+        "pphNominal",
+        "jumlahNetto",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile isolated strictly to the owning verified user."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Master LPJ BOS workspace holding school profile and ownership."
+    },
+    "/workspaces/{workspaceId}/budgetItems/{itemId}": {
+      "schema": { "$ref": "#/entities/BudgetItem" },
+      "description": "Subcollection of BOS RKAS budget items belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/BkuTransaction" },
+      "description": "Subcollection of BKU ledger transactions belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/honorRecipients/{honorId}": {
+      "schema": { "$ref": "#/entities/HonorRecipient" },
+      "description": "Subcollection of monthly honorarium recipient entries belonging to a workspace."
+    }
+  }
+}

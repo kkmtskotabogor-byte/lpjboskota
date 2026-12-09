@@ -1,0 +1,347 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Pillar 3: Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidDateStr(s) {
+      return s is string && s.size() <= 20 && s.matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidRequiredDateStr(s) {
+      return s is string && s.size() == 10 && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidMonthStr(s) {
+      return s is string && s.size() <= 20 && s.matches('^$|^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidTriwulan(tw) {
+      return tw is int && tw >= 1 && tw <= 4;
+    }
+
+    // --- Pillar 2: Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 200
+        && data.email is string && data.email.size() <= 320
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolProfile(s) {
+      return s is map
+        && s.keys().hasAll([
+          'namaSekolah', 'npsn', 'statusSekolah', 'alamat', 'kota', 'provinsi',
+          'tahunAnggaran', 'sumberDana', 'nomorSkNphd', 'kepalaSekolah', 'nipKepala',
+          'bendaharaBos', 'nipBendahara', 'tanggalLaporanTw1', 'tanggalLaporanTw2',
+          'tanggalLaporanTw3', 'tanggalLaporanTw4', 'tanggalPencairanTw1',
+          'tanggalPencairanTw2', 'tanggalPencairanTw3', 'tanggalPencairanTw4'
+        ])
+        && s.keys().hasOnly([
+          'namaSekolah', 'npsn', 'statusSekolah', 'alamat', 'kota', 'provinsi',
+          'tahunAnggaran', 'sumberDana', 'nomorSkNphd', 'kepalaSekolah', 'nipKepala',
+          'bendaharaBos', 'nipBendahara', 'tanggalLaporanTw1', 'tanggalLaporanTw2',
+          'tanggalLaporanTw3', 'tanggalLaporanTw4', 'tanggalPencairanTw1',
+          'tanggalPencairanTw2', 'tanggalPencairanTw3', 'tanggalPencairanTw4'
+        ])
+        && s.namaSekolah is string && s.namaSekolah.size() <= 200
+        && s.npsn is string && s.npsn.size() <= 50
+        && s.statusSekolah is string && s.statusSekolah.size() <= 150
+        && s.alamat is string && s.alamat.size() <= 300
+        && s.kota is string && s.kota.size() <= 100
+        && s.provinsi is string && s.provinsi.size() <= 100
+        && s.tahunAnggaran is string && s.tahunAnggaran.size() <= 20 && s.tahunAnggaran.matches('^[0-9]{4}$')
+        && s.sumberDana is string && s.sumberDana.size() <= 200
+        && s.nomorSkNphd is string && s.nomorSkNphd.size() <= 150
+        && s.kepalaSekolah is string && s.kepalaSekolah.size() <= 200
+        && s.nipKepala is string && s.nipKepala.size() <= 100
+        && s.bendaharaBos is string && s.bendaharaBos.size() <= 200
+        && s.nipBendahara is string && s.nipBendahara.size() <= 100
+        && isValidDateStr(s.tanggalLaporanTw1)
+        && isValidDateStr(s.tanggalLaporanTw2)
+        && isValidDateStr(s.tanggalLaporanTw3)
+        && isValidDateStr(s.tanggalLaporanTw4)
+        && isValidDateStr(s.tanggalPencairanTw1)
+        && isValidDateStr(s.tanggalPencairanTw2)
+        && isValidDateStr(s.tanggalPencairanTw3)
+        && isValidDateStr(s.tanggalPencairanTw4);
+    }
+
+    function isValidWorkspace(data) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'school', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'school', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidSchoolProfile(data.school)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBudgetItem(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
+          'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
+          'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.categoryNo is string && data.categoryNo.size() <= 20
+        && data.categoryName is string && data.categoryName.size() <= 200
+        && data.kodeRekening is string && data.kodeRekening.size() <= 100
+        && data.uraian is string && data.uraian.size() >= 1 && data.uraian.size() <= 500
+        && data.jumlah is number && data.jumlah >= 0
+        && data.keterangan is string && data.keterangan.size() <= 500
+        && data.tw1 is number && data.tw1 >= 0
+        && data.tw2 is number && data.tw2 >= 0
+        && data.tw3 is number && data.tw3 >= 0
+        && data.tw4 is number && data.tw4 >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBkuTransaction(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
+          'jenis', 'nominal', 'penerima', 'jabatanPenerima', 'rincianKwitansi',
+          'pph21', 'ppn', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
+          'jenis', 'nominal', 'budgetItemId', 'penerima', 'jabatanPenerima',
+          'rincianKwitansi', 'pph21', 'ppn', 'bulanKewajiban', 'isRapel',
+          'statusLunasBayar', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidRequiredDateStr(data.tanggal)
+        && isValidTriwulan(data.triwulan)
+        && data.noBukti is string && data.noBukti.size() >= 1 && data.noBukti.size() <= 100
+        && data.kodeRekening is string && data.kodeRekening.size() <= 100
+        && data.uraian is string && data.uraian.size() >= 1 && data.uraian.size() <= 600
+        && data.jenis in ['penerimaan', 'pengeluaran']
+        && data.nominal is number && data.nominal >= 0
+        && (!('budgetItemId' in data) || (data.budgetItemId is string && data.budgetItemId.size() <= 128 && data.budgetItemId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.penerima is string && data.penerima.size() <= 200
+        && data.jabatanPenerima is string && data.jabatanPenerima.size() <= 200
+        && data.rincianKwitansi is string && data.rincianKwitansi.size() <= 1000
+        && data.pph21 is number && data.pph21 >= 0
+        && data.ppn is number && data.ppn >= 0
+        && (!('bulanKewajiban' in data) || isValidMonthStr(data.bulanKewajiban))
+        && (!('isRapel' in data) || data.isRapel is bool)
+        && (!('statusLunasBayar' in data) || data.statusLunasBayar in ['auto', 'lunas_bayar', 'tanpa_lunas_bayar'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHonorRecipient(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'budgetItemId', 'triwulan', 'nama', 'jabatan', 'golongan',
+          'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
+          'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'budgetItemId', 'triwulan', 'bulan', 'nama', 'jabatan', 'golongan',
+          'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
+          'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.budgetItemId)
+        && isValidTriwulan(data.triwulan)
+        && (!('bulan' in data) || isValidMonthStr(data.bulan))
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 200
+        && data.jabatan is string && data.jabatan.size() <= 200
+        && data.golongan is string && data.golongan.size() <= 100
+        && data.rincianVolume is string && data.rincianVolume.size() <= 200
+        && data.satuanNominal is number && data.satuanNominal >= 0
+        && data.jumlahVolume is number && data.jumlahVolume >= 0
+        && data.jumlahBruto is number && data.jumlahBruto >= 0
+        && data.tarifPphPercent is number && data.tarifPphPercent >= 0 && data.tarifPphPercent <= 100
+        && data.pphNominal is number && data.pphNominal >= 0
+        && data.jumlahNetto is number && data.jumlahNetto >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Pillar 1: Master Gate Helper ---
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser()
+        && isValidId(workspaceId)
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (PII isolated strictly to owning user)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Master Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(workspaceId)
+        && isVerifiedUser()
+        && isValidWorkspace(incoming())
+        && workspaceId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId)
+        && isVerifiedUser()
+        && isValidWorkspace(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['school', 'updatedAt']);
+      allow delete: if isValidId(workspaceId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      // 3. Budget Items Subcollection
+      match /budgetItems/{itemId} {
+        allow get: if isValidId(itemId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(itemId)
+          && isVerifiedUser()
+          && isValidBudgetItem(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(itemId)
+          && isVerifiedUser()
+          && isValidBudgetItem(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
+            'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'updatedAt'
+          ]);
+        allow delete: if isValidId(itemId)
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // 4. BKU Transactions Subcollection
+      match /transactions/{txId} {
+        allow get: if isValidId(txId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(txId)
+          && isVerifiedUser()
+          && isValidBkuTransaction(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(txId)
+          && isVerifiedUser()
+          && isValidBkuTransaction(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
+            'jenis', 'nominal', 'budgetItemId', 'penerima', 'jabatanPenerima',
+            'rincianKwitansi', 'pph21', 'ppn', 'bulanKewajiban', 'isRapel',
+            'statusLunasBayar', 'updatedAt'
+          ]);
+        allow delete: if isValidId(txId)
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // 5. Honor Recipients Subcollection
+      match /honorRecipients/{honorId} {
+        allow get: if isValidId(honorId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(honorId)
+          && isVerifiedUser()
+          && isValidHonorRecipient(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(honorId)
+          && isVerifiedUser()
+          && isValidHonorRecipient(incoming())
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'budgetItemId', 'triwulan', 'bulan', 'nama', 'jabatan', 'golongan',
+            'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
+            'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'updatedAt'
+          ]);
+        allow delete: if isValidId(honorId)
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

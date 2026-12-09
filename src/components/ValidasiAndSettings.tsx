@@ -174,12 +174,24 @@ interface PengaturanSekolahProps {
   school: SchoolProfile;
   onUpdateSchool: (next: SchoolProfile) => void;
   onResetAllDefault: () => void;
+  cloudUserEmail?: string | null;
+  cloudUserName?: string | null;
+  isCloudLoading?: boolean;
+  onSignInGoogle?: () => void;
+  onSignOutGoogle?: () => void;
+  onForcePushCloud?: () => void;
 }
 
 export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   school,
   onUpdateSchool,
   onResetAllDefault,
+  cloudUserEmail,
+  cloudUserName,
+  isCloudLoading,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onForcePushCloud,
 }) => {
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -216,6 +228,61 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
           Kembalikan ke Data Awal Excel
         </button>
       </div>
+
+      <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Sinkronisasi Cloud Firebase Lintas Perangkat (Real-Time)
+          </h2>
+          {cloudUserEmail ? (
+            <p className="text-xs text-slate-600">
+              Terhubung sebagai <span className="font-semibold text-slate-900">{cloudUserName || cloudUserEmail}</span>{' '}
+              (<span className="font-mono">{cloudUserEmail}</span>). Masuk dengan akun Google yang sama di HP, tablet, atau komputer lain untuk menyunting data secara real-time.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-600">
+              Masuk dengan akun Google Anda agar data Anggaran, BKU, Kwitansi, dan Daftar Honor tersimpan aman di Firebase dan tersinkron otomatis antar perangkat.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {cloudUserEmail ? (
+            <>
+              {onForcePushCloud && (
+                <button
+                  type="button"
+                  disabled={isCloudLoading}
+                  onClick={onForcePushCloud}
+                  className="px-3.5 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  Kirim Ulang ke Cloud
+                </button>
+              )}
+              {onSignOutGoogle && (
+                <button
+                  type="button"
+                  onClick={onSignOutGoogle}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+                >
+                  Keluar Akun
+                </button>
+              )}
+            </>
+          ) : (
+            onSignInGoogle && (
+              <button
+                type="button"
+                disabled={isCloudLoading}
+                onClick={onSignInGoogle}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                Masuk dengan Google
+              </button>
+            )
+          )}
+        </div>
+      </section>
 
       <form
         onSubmit={handleSave}

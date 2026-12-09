@@ -1,11 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BookOpen,
   Building2,
   ClipboardCheck,
+  Cloud,
   Download,
   FileSpreadsheet,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Receipt,
   Users,
@@ -21,6 +25,20 @@ import {
   TriwulanFilter,
   ValidationIssue,
 } from './types/lpj';
+import { auth, signInWithGoogle, signOutUser } from './firebase';
+import {
+  deleteCloudHonorRecipient,
+  deleteCloudTransaction,
+  ensureCloudWorkspaceInitialized,
+  type KnownCloudIds,
+  sanitizeDocId,
+  saveCloudHonorRecipient,
+  saveCloudSchoolProfile,
+  saveCloudTransaction,
+  subscribeWorkspaceRealtime,
+  syncWorkspaceDiffToCloud,
+  upsertUserProfile,
+} from './services/firestoreSync';
 import {
   generateBkuAndHonorFromBudget,
   INITIAL_BUDGET_ITEMS,
@@ -132,6 +150,7 @@ const MODULE_LABELS: Record<LpjModuleKey, string> = {
 
 export default function App() {
   const [workspace, setWorkspace] = useState<StoredWorkspace>(loadInitialWorkspace);
+  const workspaceRef = useRef<StoredWorkspace>(workspace);
   const [activeModule, setActiveModule] = useState<LpjModuleKey>('ringkasan');
   const [twFilter, setTwFilter] = useState<TriwulanFilter>('all');
   const [selectedKwitansiTxId, setSelectedKwitansiTxId] = useState<string | null>(null);
@@ -143,13 +162,145 @@ export default function App() {
     onConfirm: () => void;
   } | null>(null);
 
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isCloudLoading, setIsCloudLoading] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [, setFatalError] = useState<Error | null>(null);
+
+  const cloudReadyRef = useRef(false);
+  const knownCloudIdsRef = useRef<KnownCloudIds>({
+    budgetItemIds: new Set(),
+    transactionIds: new Set(),
+    honorRecipientIds: new Set(),
+  });
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   useEffect(() => {
+    workspaceRef.current = workspace;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
     } catch {
       // Ignore storage quota issues
     }
   }, [workspace]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const currentUid = authUser?.uid || null;
+  const currentEmailVerified = Boolean(authUser?.emailVerified);
+
+  useEffect(() => {
+    if (!authReady || !currentUid || !currentEmailVerified || !authUser) {
+      cloudReadyRef.current = false;
+      setIsCloudLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubRealtime: (() => void) | null = null;
+    setIsCloudLoading(true);
+    setAuthNotice(null);
+
+    const bootstrapAndSubscribe = async () => {
+      try {
+        await upsertUserProfile(authUser);
+        if (cancelled) return;
+
+        await ensureCloudWorkspaceInitialized(currentUid, workspaceRef.current);
+        if (cancelled) return;
+
+        unsubRealtime = subscribeWorkspaceRealtime(currentUid, {
+          onFullSnapshot: (cloudData, knownIds) => {
+            if (cancelled) return;
+            knownCloudIdsRef.current = knownIds;
+            cloudReadyRef.current = true;
+            workspaceRef.current = cloudData;
+            setWorkspace(cloudData);
+            setIsCloudLoading(false);
+          },
+          onError: (err) => {
+            if (cancelled) return;
+            setIsCloudLoading(false);
+            setFatalError(() => {
+              throw err;
+            });
+          },
+        });
+      } catch (err) {
+        if (cancelled) return;
+        setIsCloudLoading(false);
+        const errorObj = err instanceof Error ? err : new Error(String(err));
+        setFatalError(() => {
+          throw errorObj;
+        });
+      }
+    };
+
+    void bootstrapAndSubscribe();
+
+    return () => {
+      cancelled = true;
+      cloudReadyRef.current = false;
+      if (unsubRealtime) {
+        unsubRealtime();
+      }
+    };
+  }, [authReady, currentUid, currentEmailVerified]);
+
+  const enqueueCloudTask = (task: (uid: string) => Promise<void>) => {
+    if (!currentUid || !currentEmailVerified || !cloudReadyRef.current) return;
+    const uid = currentUid;
+    syncQueueRef.current = syncQueueRef.current
+      .then(() => task(uid))
+      .catch((err) => {
+        const errorObj = err instanceof Error ? err : new Error(String(err));
+        setFatalError(() => {
+          throw errorObj;
+        });
+      });
+  };
+
+  const handleSignInGoogle = async () => {
+    setAuthNotice(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      setAuthNotice(
+        err instanceof Error ? err.message : 'Gagal masuk dengan akun Google. Silakan coba kembali.'
+      );
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    cloudReadyRef.current = false;
+    await signOutUser();
+  };
+
+  const handleForcePushLocalToCloud = () => {
+    if (!currentUid || !currentEmailVerified) return;
+    const snapshot = workspaceRef.current;
+    enqueueCloudTask(async (uid) => {
+      setIsCloudLoading(true);
+      try {
+        await syncWorkspaceDiffToCloud(uid, snapshot, snapshot, knownCloudIdsRef.current);
+        setAuthNotice('Seluruh data perangkat ini berhasil disinkronkan ulang ke cloud.');
+        setTimeout(() => setAuthNotice(null), 3500);
+      } finally {
+        setIsCloudLoading(false);
+      }
+    });
+  };
 
   const validationIssues = useMemo(
     () =>
@@ -170,59 +321,79 @@ export default function App() {
   const errorCount = validationIssues.filter((v) => v.severity === 'error').length;
   const warningCount = validationIssues.filter((v) => v.severity === 'warning').length;
 
+  const commitWorkspaceChange = (
+    computeNext: (prev: StoredWorkspace) => StoredWorkspace,
+    cloudOp?: (uid: string, prev: StoredWorkspace, next: StoredWorkspace) => Promise<void>
+  ) => {
+    const prev = workspaceRef.current;
+    const next = computeNext(prev);
+    workspaceRef.current = next;
+    setWorkspace(next);
+    if (cloudOp) {
+      enqueueCloudTask((uid) => cloudOp(uid, prev, next));
+    }
+  };
+
   const handleUpdateBudgetItems = (
     items: BudgetItem[],
     autoSyncBkuAndHonor = false
   ) => {
-    if (autoSyncBkuAndHonor) {
-      const regenerated = generateBkuAndHonorFromBudget(
-        items,
-        workspace.school.tahunAnggaran,
-        getDisbursementMap(workspace.school)
-      );
-      setWorkspace((prev) => ({
-        ...prev,
-        budgetItems: items,
-        transactions: regenerated.transactions,
-        honorRecipients: regenerated.honorRecipients,
-      }));
-    } else {
-      setWorkspace((prev) => ({
-        ...prev,
-        budgetItems: items,
-      }));
-    }
+    commitWorkspaceChange(
+      (prev) => {
+        if (autoSyncBkuAndHonor) {
+          const regenerated = generateBkuAndHonorFromBudget(
+            items,
+            prev.school.tahunAnggaran,
+            getDisbursementMap(prev.school)
+          );
+          return {
+            ...prev,
+            budgetItems: items,
+            transactions: regenerated.transactions,
+            honorRecipients: regenerated.honorRecipients,
+          };
+        }
+        return {
+          ...prev,
+          budgetItems: items,
+        };
+      },
+      (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+    );
   };
 
   const handleUpdateDisbursementDatesAndResync = (
     nextSchool: SchoolProfile,
     targetTws?: Triwulan[]
   ) => {
-    setWorkspace((prev) => {
-      const changedTws =
-        targetTws && targetTws.length > 0
-          ? targetTws
-          : ([1, 2, 3, 4] as Triwulan[]).filter(
-              (tw) =>
-                prev.school[`tanggalPencairanTw${tw}`] !==
-                nextSchool[`tanggalPencairanTw${tw}`]
-            );
-      const effectiveTws =
-        changedTws.length > 0 ? changedTws : ([1, 2, 3, 4] as Triwulan[]);
-      const rescheduled = rescheduleTransactionsForDisbursement(
-        prev.transactions,
-        prev.budgetItems,
-        nextSchool,
-        prev.honorRecipients,
-        effectiveTws
-      );
-      return {
-        ...prev,
-        school: nextSchool,
-        transactions: rescheduled.transactions,
-        honorRecipients: rescheduled.honorRecipients,
-      };
-    });
+    commitWorkspaceChange(
+      (prev) => {
+        const changedTws =
+          targetTws && targetTws.length > 0
+            ? targetTws
+            : ([1, 2, 3, 4] as Triwulan[]).filter(
+                (tw) =>
+                  prev.school[`tanggalPencairanTw${tw}`] !==
+                  nextSchool[`tanggalPencairanTw${tw}`]
+              );
+        const effectiveTws =
+          changedTws.length > 0 ? changedTws : ([1, 2, 3, 4] as Triwulan[]);
+        const rescheduled = rescheduleTransactionsForDisbursement(
+          prev.transactions,
+          prev.budgetItems,
+          nextSchool,
+          prev.honorRecipients,
+          effectiveTws
+        );
+        return {
+          ...prev,
+          school: nextSchool,
+          transactions: rescheduled.transactions,
+          honorRecipients: rescheduled.honorRecipients,
+        };
+      },
+      (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+    );
   };
 
   const handleRequestSyncAll = () => {
@@ -232,16 +403,21 @@ export default function App() {
         'Tindakan ini akan menyusun ulang transaksi Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honorarium agar 100% sesuai dengan tabel Anggaran BOS Triwulan 1–4 dan jadwal pencairan dana masuk saat ini.',
       confirmLabel: 'Ya, Sinkronkan Sekarang',
       onConfirm: () => {
-        const regenerated = generateBkuAndHonorFromBudget(
-          workspace.budgetItems,
-          workspace.school.tahunAnggaran,
-          getDisbursementMap(workspace.school)
+        commitWorkspaceChange(
+          (prev) => {
+            const regenerated = generateBkuAndHonorFromBudget(
+              prev.budgetItems,
+              prev.school.tahunAnggaran,
+              getDisbursementMap(prev.school)
+            );
+            return {
+              ...prev,
+              transactions: regenerated.transactions,
+              honorRecipients: regenerated.honorRecipients,
+            };
+          },
+          (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
         );
-        setWorkspace((prev) => ({
-          ...prev,
-          transactions: regenerated.transactions,
-          honorRecipients: regenerated.honorRecipients,
-        }));
         setConfirmModal(null);
       },
     });
@@ -254,86 +430,127 @@ export default function App() {
         'Seluruh perubahan pada Anggaran, Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honor akan dikembalikan sesuai data anggaran awal (Total Pagu Rp 113.250.000).',
       confirmLabel: 'Kembalikan Data Awal',
       onConfirm: () => {
-        const fresh = generateBkuAndHonorFromBudget(
-          INITIAL_BUDGET_ITEMS,
-          INITIAL_SCHOOL_PROFILE.tahunAnggaran,
-          getDisbursementMap(INITIAL_SCHOOL_PROFILE)
+        commitWorkspaceChange(
+          () => {
+            const fresh = generateBkuAndHonorFromBudget(
+              INITIAL_BUDGET_ITEMS,
+              INITIAL_SCHOOL_PROFILE.tahunAnggaran,
+              getDisbursementMap(INITIAL_SCHOOL_PROFILE)
+            );
+            return {
+              school: INITIAL_SCHOOL_PROFILE,
+              budgetItems: INITIAL_BUDGET_ITEMS,
+              transactions: fresh.transactions,
+              honorRecipients: fresh.honorRecipients,
+            };
+          },
+          (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
         );
-        setWorkspace({
-          school: INITIAL_SCHOOL_PROFILE,
-          budgetItems: INITIAL_BUDGET_ITEMS,
-          transactions: fresh.transactions,
-          honorRecipients: fresh.honorRecipients,
-        });
         setConfirmModal(null);
       },
     });
   };
 
   const handleSaveTransaction = (tx: BkuTransaction) => {
-    setWorkspace((prev) => {
-      const exists = prev.transactions.some((t) => t.id === tx.id);
-      const nextTx = exists
-        ? prev.transactions.map((t) => (t.id === tx.id ? tx : t))
-        : [...prev.transactions, tx];
+    const isIncomeResync =
+      tx.jenis === 'penerimaan' && /^\d{4}-\d{2}-\d{2}$/.test(tx.tanggal);
+    commitWorkspaceChange(
+      (prev) => {
+        const exists = prev.transactions.some((t) => t.id === tx.id);
+        const nextTx = exists
+          ? prev.transactions.map((t) => (t.id === tx.id ? tx : t))
+          : [...prev.transactions, tx];
 
-      if (tx.jenis === 'penerimaan' && /^\d{4}-\d{2}-\d{2}$/.test(tx.tanggal)) {
-        const twKey = `tanggalPencairanTw${tx.triwulan}` as
-          | 'tanggalPencairanTw1'
-          | 'tanggalPencairanTw2'
-          | 'tanggalPencairanTw3'
-          | 'tanggalPencairanTw4';
-        const nextSchool: SchoolProfile = {
-          ...prev.school,
-          [twKey]: tx.tanggal,
-        };
-        const rescheduled = rescheduleTransactionsForDisbursement(
-          nextTx,
-          prev.budgetItems,
-          nextSchool,
-          prev.honorRecipients,
-          [tx.triwulan]
-        );
+        if (isIncomeResync) {
+          const twKey = `tanggalPencairanTw${tx.triwulan}` as
+            | 'tanggalPencairanTw1'
+            | 'tanggalPencairanTw2'
+            | 'tanggalPencairanTw3'
+            | 'tanggalPencairanTw4';
+          const nextSchool: SchoolProfile = {
+            ...prev.school,
+            [twKey]: tx.tanggal,
+          };
+          const rescheduled = rescheduleTransactionsForDisbursement(
+            nextTx,
+            prev.budgetItems,
+            nextSchool,
+            prev.honorRecipients,
+            [tx.triwulan]
+          );
+          return {
+            ...prev,
+            school: nextSchool,
+            transactions: rescheduled.transactions,
+            honorRecipients: rescheduled.honorRecipients,
+          };
+        }
+
         return {
           ...prev,
-          school: nextSchool,
-          transactions: rescheduled.transactions,
-          honorRecipients: rescheduled.honorRecipients,
+          transactions: nextTx,
         };
+      },
+      async (uid, prev, next) => {
+        if (isIncomeResync) {
+          await syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current);
+        } else {
+          const docId = sanitizeDocId(tx.id, 'bku');
+          const existsInCloud = knownCloudIdsRef.current.transactionIds.has(docId);
+          await saveCloudTransaction(uid, tx, existsInCloud);
+          knownCloudIdsRef.current.transactionIds.add(docId);
+        }
       }
-
-      return {
-        ...prev,
-        transactions: nextTx,
-      };
-    });
+    );
   };
 
   const handleDeleteTransaction = (id: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      transactions: prev.transactions.filter((t) => t.id !== id),
-    }));
+    commitWorkspaceChange(
+      (prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((t) => t.id !== id),
+      }),
+      async (uid) => {
+        const docId = sanitizeDocId(id, 'bku');
+        await deleteCloudTransaction(uid, docId);
+        knownCloudIdsRef.current.transactionIds.delete(docId);
+      }
+    );
   };
 
   const handleSaveHonorRecipient = (rec: HonorRecipient) => {
-    setWorkspace((prev) => {
-      const exists = prev.honorRecipients.some((h) => h.id === rec.id);
-      const nextHonor = exists
-        ? prev.honorRecipients.map((h) => (h.id === rec.id ? rec : h))
-        : [...prev.honorRecipients, rec];
-      return {
-        ...prev,
-        honorRecipients: nextHonor,
-      };
-    });
+    commitWorkspaceChange(
+      (prev) => {
+        const exists = prev.honorRecipients.some((h) => h.id === rec.id);
+        const nextHonor = exists
+          ? prev.honorRecipients.map((h) => (h.id === rec.id ? rec : h))
+          : [...prev.honorRecipients, rec];
+        return {
+          ...prev,
+          honorRecipients: nextHonor,
+        };
+      },
+      async (uid) => {
+        const docId = sanitizeDocId(rec.id, 'hon');
+        const existsInCloud = knownCloudIdsRef.current.honorRecipientIds.has(docId);
+        await saveCloudHonorRecipient(uid, rec, existsInCloud);
+        knownCloudIdsRef.current.honorRecipientIds.add(docId);
+      }
+    );
   };
 
   const handleDeleteHonorRecipient = (id: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      honorRecipients: prev.honorRecipients.filter((h) => h.id !== id),
-    }));
+    commitWorkspaceChange(
+      (prev) => ({
+        ...prev,
+        honorRecipients: prev.honorRecipients.filter((h) => h.id !== id),
+      }),
+      async (uid) => {
+        const docId = sanitizeDocId(id, 'hon');
+        await deleteCloudHonorRecipient(uid, docId);
+        knownCloudIdsRef.current.honorRecipientIds.delete(docId);
+      }
+    );
   };
 
   const handleApplyValidationFix = (issue: ValidationIssue) => {
@@ -341,112 +558,130 @@ export default function App() {
     const { type, payloadId } = issue.fixAction;
 
     if (type === 'sync_jumlah_to_tw') {
-      setWorkspace((prev) => ({
-        ...prev,
-        budgetItems: prev.budgetItems.map((b) =>
-          b.id === payloadId
-            ? { ...b, jumlah: b.tw1 + b.tw2 + b.tw3 + b.tw4 }
-            : b
-        ),
-      }));
-    } else if (type === 'fix_keterangan_ekskul') {
-      setWorkspace((prev) => ({
-        ...prev,
-        budgetItems: prev.budgetItems.map((b) => {
-          if (b.id !== payloadId) return b;
-          const monthly = Math.round(b.jumlah / 12);
-          return {
-            ...b,
-            keterangan: `${formatRupiah(monthly)} x 12 Bulan`,
-          };
+      commitWorkspaceChange(
+        (prev) => ({
+          ...prev,
+          budgetItems: prev.budgetItems.map((b) =>
+            b.id === payloadId
+              ? { ...b, jumlah: b.tw1 + b.tw2 + b.tw3 + b.tw4 }
+              : b
+          ),
         }),
-      }));
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
+    } else if (type === 'fix_keterangan_ekskul') {
+      commitWorkspaceChange(
+        (prev) => ({
+          ...prev,
+          budgetItems: prev.budgetItems.map((b) => {
+            if (b.id !== payloadId) return b;
+            const monthly = Math.round(b.jumlah / 12);
+            return {
+              ...b,
+              keterangan: `${formatRupiah(monthly)} x 12 Bulan`,
+            };
+          }),
+        }),
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
     } else if (type === 'remove_zero_item') {
-      setWorkspace((prev) => ({
-        ...prev,
-        budgetItems: prev.budgetItems.filter((b) => b.id !== payloadId),
-      }));
+      commitWorkspaceChange(
+        (prev) => ({
+          ...prev,
+          budgetItems: prev.budgetItems.filter((b) => b.id !== payloadId),
+        }),
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
     } else if (type === 'sync_bku_from_item') {
       const [itemId, twStr] = payloadId.split('|');
       const tw = Number(twStr) as Triwulan;
-      const item = workspace.budgetItems.find((b) => b.id === itemId);
+      const item = workspaceRef.current.budgetItems.find((b) => b.id === itemId);
       if (!item) return;
       const targetNominal = item[`tw${tw}` as 'tw1' | 'tw2' | 'tw3' | 'tw4'];
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
-        workspace.school.tahunAnggaran,
-        getDisbursementMap(workspace.school)
+        workspaceRef.current.school.tahunAnggaran,
+        getDisbursementMap(workspaceRef.current.school)
       );
       const replacementTxs = regeneratedSingle.transactions.filter(
         (t) => t.jenis === 'pengeluaran' && t.triwulan === tw
       );
 
-      setWorkspace((prev) => {
-        const filteredOut = prev.transactions.filter(
-          (t) => !(t.jenis === 'pengeluaran' && t.budgetItemId === itemId && t.triwulan === tw)
-        );
-        if (targetNominal > 0 && replacementTxs.length > 0) {
-          filteredOut.push(...replacementTxs);
-        }
-        return { ...prev, transactions: filteredOut };
-      });
+      commitWorkspaceChange(
+        (prev) => {
+          const filteredOut = prev.transactions.filter(
+            (t) => !(t.jenis === 'pengeluaran' && t.budgetItemId === itemId && t.triwulan === tw)
+          );
+          if (targetNominal > 0 && replacementTxs.length > 0) {
+            filteredOut.push(...replacementTxs);
+          }
+          return { ...prev, transactions: filteredOut };
+        },
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
     } else if (type === 'sync_honor_from_item') {
       const [itemId, twStr] = payloadId.split('|');
       const tw = Number(twStr) as Triwulan;
-      const item = workspace.budgetItems.find((b) => b.id === itemId);
+      const item = workspaceRef.current.budgetItems.find((b) => b.id === itemId);
       if (!item) return;
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
-        workspace.school.tahunAnggaran,
-        getDisbursementMap(workspace.school)
+        workspaceRef.current.school.tahunAnggaran,
+        getDisbursementMap(workspaceRef.current.school)
       );
       const freshHonorRows = regeneratedSingle.honorRecipients.filter(
         (h) => h.budgetItemId === itemId && h.triwulan === tw
       );
 
-      setWorkspace((prev) => ({
-        ...prev,
-        honorRecipients: [
-          ...prev.honorRecipients.filter(
-            (h) => !(h.budgetItemId === itemId && h.triwulan === tw)
-          ),
-          ...freshHonorRows,
-        ],
-      }));
-    } else if (type === 'rapel_tx_after_disbursement') {
-      setWorkspace((prev) => {
-        const targetTx = prev.transactions.find((t) => t.id === payloadId);
-        if (!targetTx) return prev;
-        const disbDate = getDisbursementDateForTw(
-          targetTx.triwulan,
-          prev.school,
-          prev.transactions
-        );
-        const origYm = targetTx.bulanKewajiban || targetTx.tanggal.slice(0, 7);
-        const bulanLabel = formatBulanTahunIndo(origYm);
-        const nextDate = addDaysIso(disbDate, 1);
-
-        return {
+      commitWorkspaceChange(
+        (prev) => ({
           ...prev,
-          transactions: prev.transactions.map((t) =>
-            t.id === payloadId
-              ? {
-                  ...t,
-                  tanggal: nextDate,
-                  bulanKewajiban: origYm,
-                  isRapel: true,
-                  statusLunasBayar: 'lunas_bayar',
-                  uraian: t.uraian.toLowerCase().includes('rapel')
-                    ? t.uraian
-                    : `${t.uraian} (Rapel ${bulanLabel})`,
-                  rincianKwitansi: t.rincianKwitansi.toLowerCase().includes('rapel')
-                    ? t.rincianKwitansi
-                    : `${t.rincianKwitansi || t.uraian} — Rapel ${bulanLabel} (dibayar setelah dana BOS masuk ${formatTanggalIndo(disbDate)})`,
-                }
-              : t
-          ),
-        };
-      });
+          honorRecipients: [
+            ...prev.honorRecipients.filter(
+              (h) => !(h.budgetItemId === itemId && h.triwulan === tw)
+            ),
+            ...freshHonorRows,
+          ],
+        }),
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
+    } else if (type === 'rapel_tx_after_disbursement') {
+      commitWorkspaceChange(
+        (prev) => {
+          const targetTx = prev.transactions.find((t) => t.id === payloadId);
+          if (!targetTx) return prev;
+          const disbDate = getDisbursementDateForTw(
+            targetTx.triwulan,
+            prev.school,
+            prev.transactions
+          );
+          const origYm = targetTx.bulanKewajiban || targetTx.tanggal.slice(0, 7);
+          const bulanLabel = formatBulanTahunIndo(origYm);
+          const nextDate = addDaysIso(disbDate, 1);
+
+          return {
+            ...prev,
+            transactions: prev.transactions.map((t) =>
+              t.id === payloadId
+                ? {
+                    ...t,
+                    tanggal: nextDate,
+                    bulanKewajiban: origYm,
+                    isRapel: true,
+                    statusLunasBayar: 'lunas_bayar',
+                    uraian: t.uraian.toLowerCase().includes('rapel')
+                      ? t.uraian
+                      : `${t.uraian} (Rapel ${bulanLabel})`,
+                    rincianKwitansi: t.rincianKwitansi.toLowerCase().includes('rapel')
+                      ? t.rincianKwitansi
+                      : `${t.rincianKwitansi || t.uraian} — Rapel ${bulanLabel} (dibayar setelah dana BOS masuk ${formatTanggalIndo(disbDate)})`,
+                  }
+                : t
+            ),
+          };
+        },
+        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      );
     }
   };
 
@@ -609,11 +844,47 @@ export default function App() {
             </div>
           </div>
 
-          <div className="p-4 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
-            <div className="font-medium text-slate-700">Bendahara BOS</div>
-            <div className="truncate">{workspace.school.bendaharaBos}</div>
-            <div className="font-mono text-[10px]">
-              Modul Aktif: {MODULE_LABELS[activeModule]}
+          <div className="p-4 border-t border-slate-200 text-[11px] text-slate-500 space-y-3">
+            <div className="space-y-1.5">
+              <div className="font-medium text-slate-700 flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                <span>Sinkronisasi Cloud</span>
+              </div>
+              {authUser ? (
+                <div className="space-y-1.5">
+                  <div className="font-medium text-slate-800 truncate">
+                    {authUser.displayName || authUser.email}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500 truncate">
+                    {authUser.email}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSignOutGoogle}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 hover:text-red-700 transition-colors"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    Keluar Akun
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignInGoogle}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+                >
+                  <LogIn className="w-3 h-3" />
+                  Masuk dengan Google
+                </button>
+              )}
+            </div>
+
+            <div className="pt-2.5 border-t border-slate-100 space-y-0.5">
+              <div className="font-medium text-slate-700">Bendahara BOS</div>
+              <div className="truncate">{workspace.school.bendaharaBos}</div>
+              <div className="font-mono text-[10px]">
+                Modul Aktif: {MODULE_LABELS[activeModule]}
+              </div>
             </div>
           </div>
         </aside>
@@ -628,6 +899,48 @@ export default function App() {
 
         {/* Main Viewport */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-[1320px] mx-auto w-full">
+          {authReady && !authUser && (
+            <div className="mb-6 bg-white border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Cloud className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">
+                    Aktifkan Sinkronisasi Real-Time Lintas Perangkat
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Masuk dengan akun Google Anda agar data Anggaran, BKU, Kwitansi, dan Honor otomatis tersimpan di Firebase dan dapat dibuka dari HP, tablet, maupun komputer mana saja.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignInGoogle}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Masuk dengan Google
+              </button>
+            </div>
+          )}
+
+          {authUser && !authUser.emailVerified && (
+            <div className="mb-6 bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900">
+              Email akun Anda belum terverifikasi. Harap gunakan akun Google terverifikasi untuk mengaktifkan penyimpanan cloud.
+            </div>
+          )}
+
+          {authNotice && (
+            <div className="mb-6 bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-900 flex items-center justify-between gap-3">
+              <span>{authNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAuthNotice(null)}
+                className="text-blue-700 hover:text-blue-950 font-medium"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
           {activeModule === 'ringkasan' && (
             <RingkasanDashboard
               school={workspace.school}
@@ -785,10 +1098,19 @@ export default function App() {
                 if (changedTws.length > 0) {
                   handleUpdateDisbursementDatesAndResync(next, changedTws);
                 } else {
-                  setWorkspace((prev) => ({ ...prev, school: next }));
+                  commitWorkspaceChange(
+                    (prev) => ({ ...prev, school: next }),
+                    (uid) => saveCloudSchoolProfile(uid, next)
+                  );
                 }
               }}
               onResetAllDefault={handleResetDefault}
+              cloudUserEmail={authUser?.email || null}
+              cloudUserName={authUser?.displayName || null}
+              isCloudLoading={isCloudLoading}
+              onSignInGoogle={handleSignInGoogle}
+              onSignOutGoogle={handleSignOutGoogle}
+              onForcePushCloud={handleForcePushLocalToCloud}
             />
           )}
         </main>

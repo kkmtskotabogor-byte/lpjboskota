@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
+  Link2,
   RotateCcw,
   Save,
   Wrench,
@@ -174,9 +177,14 @@ interface PengaturanSekolahProps {
   school: SchoolProfile;
   onUpdateSchool: (next: SchoolProfile) => void;
   onResetAllDefault: () => void;
+  roomWorkspaceId?: string;
+  roomShareUrl?: string;
+  isCloudConnected?: boolean;
+  isCloudLoading?: boolean;
   cloudUserEmail?: string | null;
   cloudUserName?: string | null;
-  isCloudLoading?: boolean;
+  onJoinRoomInput?: (input: string) => { ok: boolean; error?: string };
+  onCreateNewRoom?: () => void;
   onSignInGoogle?: () => void;
   onSignOutGoogle?: () => void;
   onForcePushCloud?: () => void;
@@ -186,15 +194,23 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   school,
   onUpdateSchool,
   onResetAllDefault,
+  roomWorkspaceId,
+  roomShareUrl,
+  isCloudConnected,
+  isCloudLoading,
   cloudUserEmail,
   cloudUserName,
-  isCloudLoading,
+  onJoinRoomInput,
+  onCreateNewRoom,
   onSignInGoogle,
   onSignOutGoogle,
   onForcePushCloud,
 }) => {
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [joinInput, setJoinInput] = useState('');
+  const [joinFeedback, setJoinFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(school);
@@ -205,6 +221,30 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
     onUpdateSchool(draft);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
+  };
+
+  const handleCopyShareUrl = async () => {
+    if (!roomShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(roomShareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setJoinFeedback('Salin manual tautan di kotak di bawah ini.');
+    }
+  };
+
+  const handleJoinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onJoinRoomInput) return;
+    const res = onJoinRoomInput(joinInput);
+    if (res.ok) {
+      setJoinInput('');
+      setJoinFeedback('Berhasil terhubung ke ruang perangkat lain secara real-time.');
+      setTimeout(() => setJoinFeedback(null), 3500);
+    } else {
+      setJoinFeedback(res.error || 'Format tautan atau kode sinkronisasi tidak valid.');
+    }
   };
 
   return (
@@ -229,57 +269,135 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
         </button>
       </div>
 
-      <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Sinkronisasi Cloud Firebase Lintas Perangkat (Real-Time)
-          </h2>
-          {cloudUserEmail ? (
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Sinkronisasi Real-Time Lintas Perangkat (Tanpa Login Google)
+            </h2>
             <p className="text-xs text-slate-600">
-              Terhubung sebagai <span className="font-semibold text-slate-900">{cloudUserName || cloudUserEmail}</span>{' '}
-              (<span className="font-mono">{cloudUserEmail}</span>). Masuk dengan akun Google yang sama di HP, tablet, atau komputer lain untuk menyunting data secara real-time.
+              Ruang data aktif:{' '}
+              <span className="font-mono font-semibold text-slate-900">
+                {roomWorkspaceId || '-'}
+              </span>
+              {isCloudConnected
+                ? ' · Tersambung otomatis ke Firebase. Buka Tautan Sinkronisasi di HP, tablet, atau laptop lain agar tersinkron real-time.'
+                : ' · Menunggu aktivasi koneksi Firebase.'}
             </p>
-          ) : (
-            <p className="text-xs text-slate-600">
-              Masuk dengan akun Google Anda agar data Anggaran, BKU, Kwitansi, dan Daftar Honor tersimpan aman di Firebase dan tersinkron otomatis antar perangkat.
-            </p>
-          )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {roomShareUrl && (
+              <button
+                type="button"
+                onClick={handleCopyShareUrl}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedLink ? 'Tautan Tersalin' : 'Salin Tautan Sinkron'}
+              </button>
+            )}
+            {onForcePushCloud && isCloudConnected && (
+              <button
+                type="button"
+                disabled={isCloudLoading}
+                onClick={onForcePushCloud}
+                className="px-3.5 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                Kirim Ulang ke Cloud
+              </button>
+            )}
+            {onCreateNewRoom && (
+              <button
+                type="button"
+                onClick={onCreateNewRoom}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+              >
+                Buat Ruang Baru
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {roomShareUrl && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Tautan Langsung untuk Perangkat Lain (Tanpa Login)
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={roomShareUrl}
+                onFocus={(e) => e.target.select()}
+                className="w-full px-3 py-2 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+              />
+            </div>
+
+            {onJoinRoomInput && (
+              <form onSubmit={handleJoinSubmit} className="space-y-1">
+                <label className="block text-[11px] font-medium text-slate-600">
+                  Gabung ke Ruang Data dari Perangkat Lain (Tempel Tautan Sinkron)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={joinInput}
+                    onChange={(e) => setJoinInput(e.target.value)}
+                    placeholder="Tempel tautan ?ws=...&key=... dari perangkat lain"
+                    className="flex-1 px-3 py-2 text-[11px] font-mono border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium text-slate-900 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Hubungkan
+                  </button>
+                </div>
+                {joinFeedback && (
+                  <p className="text-[11px] text-blue-900">{joinFeedback}</p>
+                )}
+              </form>
+            )}
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
           {cloudUserEmail ? (
             <>
-              {onForcePushCloud && (
-                <button
-                  type="button"
-                  disabled={isCloudLoading}
-                  onClick={onForcePushCloud}
-                  className="px-3.5 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  Kirim Ulang ke Cloud
-                </button>
-              )}
+              <span>
+                Opsional: akun Google terhubung sebagai{' '}
+                <span className="font-semibold text-slate-900">
+                  {cloudUserName || cloudUserEmail}
+                </span>{' '}
+                (<span className="font-mono">{cloudUserEmail}</span>).
+              </span>
               {onSignOutGoogle && (
                 <button
                   type="button"
                   onClick={onSignOutGoogle}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 self-start"
                 >
-                  Keluar Akun
+                  Putuskan Akun Google
                 </button>
               )}
             </>
           ) : (
-            onSignInGoogle && (
-              <button
-                type="button"
-                disabled={isCloudLoading}
-                onClick={onSignInGoogle}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                Masuk dengan Google
-              </button>
-            )
+            <>
+              <span>
+                Opsional: ingin cadangan akun Google? Anda tetap bisa masuk tanpa memengaruhi sinkronisasi langsung.
+              </span>
+              {onSignInGoogle && (
+                <button
+                  type="button"
+                  onClick={onSignInGoogle}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 self-start whitespace-nowrap"
+                >
+                  Masuk dengan Google (Opsional)
+                </button>
+              )}
+            </>
           )}
         </div>
       </section>

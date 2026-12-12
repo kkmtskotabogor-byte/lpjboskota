@@ -88,13 +88,19 @@
     },
     "Workspace": {
       "title": "Workspace",
-      "description": "Root LPJ BOS workspace owned by an authenticated user.",
+      "description": "Root LPJ BOS workspace accessible across authorized devices via joinKey or ownership.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinKey": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "school": {
@@ -110,14 +116,48 @@
           "format": "date-time"
         }
       },
-      "required": ["ownerId", "school", "createdAt", "updatedAt"]
+      "required": ["ownerId", "joinKey", "school", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized device/user membership inside a shared LPJ BOS workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"]
+        },
+        "joinKey": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "joinKey", "createdAt"]
     },
     "BudgetItem": {
       "title": "BudgetItem",
       "description": "BOS RKAS budget line item across Triwulan 1-4.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -137,7 +177,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerId",
+        "workspaceId",
+        "createdBy",
         "categoryNo",
         "categoryName",
         "kodeRekening",
@@ -157,7 +198,13 @@
       "description": "Buku Kas Umum income/expenditure record with rapel and lunas bayar metadata.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -204,7 +251,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerId",
+        "workspaceId",
+        "createdBy",
         "tanggal",
         "triwulan",
         "noBukti",
@@ -226,7 +274,13 @@
       "description": "Monthly honorarium recipient payroll entry linked to a budget item.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -261,7 +315,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerId",
+        "workspaceId",
+        "createdBy",
         "budgetItemId",
         "triwulan",
         "nama",
@@ -282,11 +337,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile isolated strictly to the owning verified user."
+      "description": "Private user profile isolated strictly to the owning verified Google user."
     },
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
-      "description": "Master LPJ BOS workspace holding school profile and ownership."
+      "description": "Master LPJ BOS workspace shared via workspace members & joinKey."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Authorized members (anonymous device sessions or Google accounts) allowed to sync a workspace."
     },
     "/workspaces/{workspaceId}/budgetItems/{itemId}": {
       "schema": { "$ref": "#/entities/BudgetItem" },

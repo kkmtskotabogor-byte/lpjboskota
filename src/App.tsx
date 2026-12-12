@@ -3,15 +3,18 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BookOpen,
   Building2,
+  Check,
   ClipboardCheck,
   Cloud,
+  Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   LayoutDashboard,
   LogIn,
-  LogOut,
   Menu,
   Receipt,
+  RefreshCw,
   Users,
   X,
 } from 'lucide-react';
@@ -25,16 +28,28 @@ import {
   TriwulanFilter,
   ValidationIssue,
 } from './types/lpj';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
+  auth,
+  FIREBASE_PROJECT_ID,
+  signInAnonymouslyUser,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import {
+  buildRoomShareUrl,
+  type CloudRoomCredential,
+  createNewRoomCredential,
   deleteCloudHonorRecipient,
   deleteCloudTransaction,
-  ensureCloudWorkspaceInitialized,
+  ensureCloudRoomInitialized,
   type KnownCloudIds,
+  loadOrInitRoomCredential,
+  parseRoomCredentialInput,
   sanitizeDocId,
   saveCloudHonorRecipient,
   saveCloudSchoolProfile,
   saveCloudTransaction,
+  saveStoredRoomCredential,
   subscribeWorkspaceRealtime,
   syncWorkspaceDiffToCloud,
   upsertUserProfile,
@@ -162,13 +177,18 @@ export default function App() {
     onConfirm: () => void;
   } | null>(null);
 
+  const [roomCred, setRoomCred] = useState<CloudRoomCredential>(loadOrInitRoomCredential);
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isCloudLoading, setIsCloudLoading] = useState(false);
+  const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [anonBlockedByConsole, setAnonBlockedByConsole] = useState(false);
+  const [copiedSidebarLink, setCopiedSidebarLink] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [, setFatalError] = useState<Error | null>(null);
 
   const cloudReadyRef = useRef(false);
+  const anonAttemptedRef = useRef(false);
   const knownCloudIdsRef = useRef<KnownCloudIds>({
     budgetItemIds: new Set(),
     transactionIds: new Set(),
@@ -185,20 +205,49 @@ export default function App() {
     }
   }, [workspace]);
 
+  const tryAnonymousConnect = async () => {
+    setAnonBlockedByConsole(false);
+    try {
+      await signInAnonymouslyUser();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/admin-restricted-operation'
+      ) {
+        setAnonBlockedByConsole(true);
+      } else {
+        setAuthNotice(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memulai sesi cloud otomatis.'
+        );
+      }
+    }
+  };
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
+      if (!user && !anonAttemptedRef.current) {
+        anonAttemptedRef.current = true;
+        void tryAnonymousConnect();
+      }
     });
     return unsubscribe;
   }, []);
 
   const currentUid = authUser?.uid || null;
-  const currentEmailVerified = Boolean(authUser?.emailVerified);
+  const currentCanSync = Boolean(
+    authUser && (authUser.isAnonymous || authUser.emailVerified)
+  );
+  const roomShareUrl = useMemo(() => buildRoomShareUrl(roomCred), [roomCred]);
 
   useEffect(() => {
-    if (!authReady || !currentUid || !currentEmailVerified || !authUser) {
+    if (!authReady || !currentUid || !currentCanSync || !authUser) {
       cloudReadyRef.current = false;
+      setIsCloudConnected(false);
       setIsCloudLoading(false);
       return;
     }
@@ -210,17 +259,24 @@ export default function App() {
 
     const bootstrapAndSubscribe = async () => {
       try {
-        await upsertUserProfile(authUser);
+        if (!authUser.isAnonymous && authUser.emailVerified) {
+          await upsertUserProfile(authUser);
+          if (cancelled) return;
+        }
+
+        await ensureCloudRoomInitialized(
+          currentUid,
+          roomCred,
+          workspaceRef.current
+        );
         if (cancelled) return;
 
-        await ensureCloudWorkspaceInitialized(currentUid, workspaceRef.current);
-        if (cancelled) return;
-
-        unsubRealtime = subscribeWorkspaceRealtime(currentUid, {
+        unsubRealtime = subscribeWorkspaceRealtime(roomCred.workspaceId, {
           onFullSnapshot: (cloudData, knownIds) => {
             if (cancelled) return;
             knownCloudIdsRef.current = knownIds;
             cloudReadyRef.current = true;
+            setIsCloudConnected(true);
             workspaceRef.current = cloudData;
             setWorkspace(cloudData);
             setIsCloudLoading(false);
@@ -228,6 +284,7 @@ export default function App() {
           onError: (err) => {
             if (cancelled) return;
             setIsCloudLoading(false);
+            setIsCloudConnected(false);
             setFatalError(() => {
               throw err;
             });
@@ -236,6 +293,7 @@ export default function App() {
       } catch (err) {
         if (cancelled) return;
         setIsCloudLoading(false);
+        setIsCloudConnected(false);
         const errorObj = err instanceof Error ? err : new Error(String(err));
         setFatalError(() => {
           throw errorObj;
@@ -248,17 +306,21 @@ export default function App() {
     return () => {
       cancelled = true;
       cloudReadyRef.current = false;
+      setIsCloudConnected(false);
       if (unsubRealtime) {
         unsubRealtime();
       }
     };
-  }, [authReady, currentUid, currentEmailVerified]);
+  }, [authReady, currentUid, currentCanSync, roomCred.workspaceId, roomCred.joinKey]);
 
-  const enqueueCloudTask = (task: (uid: string) => Promise<void>) => {
-    if (!currentUid || !currentEmailVerified || !cloudReadyRef.current) return;
+  const enqueueCloudTask = (
+    task: (workspaceId: string, uid: string) => Promise<void>
+  ) => {
+    if (!currentUid || !currentCanSync || !cloudReadyRef.current) return;
     const uid = currentUid;
+    const wsId = roomCred.workspaceId;
     syncQueueRef.current = syncQueueRef.current
-      .then(() => task(uid))
+      .then(() => task(wsId, uid))
       .catch((err) => {
         const errorObj = err instanceof Error ? err : new Error(String(err));
         setFatalError(() => {
@@ -271,6 +333,7 @@ export default function App() {
     setAuthNotice(null);
     try {
       await signInWithGoogle();
+      setAnonBlockedByConsole(false);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -284,22 +347,59 @@ export default function App() {
 
   const handleSignOutGoogle = async () => {
     cloudReadyRef.current = false;
+    anonAttemptedRef.current = false;
     await signOutUser();
   };
 
   const handleForcePushLocalToCloud = () => {
-    if (!currentUid || !currentEmailVerified) return;
+    if (!currentUid || !currentCanSync) return;
     const snapshot = workspaceRef.current;
-    enqueueCloudTask(async (uid) => {
+    enqueueCloudTask(async (wsId, uid) => {
       setIsCloudLoading(true);
       try {
-        await syncWorkspaceDiffToCloud(uid, snapshot, snapshot, knownCloudIdsRef.current);
+        await syncWorkspaceDiffToCloud(
+          wsId,
+          uid,
+          snapshot,
+          snapshot,
+          knownCloudIdsRef.current,
+          true
+        );
         setAuthNotice('Seluruh data perangkat ini berhasil disinkronkan ulang ke cloud.');
         setTimeout(() => setAuthNotice(null), 3500);
       } finally {
         setIsCloudLoading(false);
       }
     });
+  };
+
+  const handleJoinRoomInput = (input: string): { ok: boolean; error?: string } => {
+    const parsed = parseRoomCredentialInput(input);
+    if (!parsed) {
+      return {
+        ok: false,
+        error: 'Tautan tidak dikenali. Tempel tautan lengkap (?ws=...&key=...) dari perangkat pertama.',
+      };
+    }
+    saveStoredRoomCredential(parsed);
+    setRoomCred(parsed);
+    return { ok: true };
+  };
+
+  const handleCreateNewRoom = () => {
+    const fresh = createNewRoomCredential();
+    saveStoredRoomCredential(fresh);
+    setRoomCred(fresh);
+  };
+
+  const handleCopySidebarShareUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(roomShareUrl);
+      setCopiedSidebarLink(true);
+      setTimeout(() => setCopiedSidebarLink(false), 2500);
+    } catch {
+      setActiveModule('pengaturan');
+    }
   };
 
   const validationIssues = useMemo(
@@ -323,14 +423,19 @@ export default function App() {
 
   const commitWorkspaceChange = (
     computeNext: (prev: StoredWorkspace) => StoredWorkspace,
-    cloudOp?: (uid: string, prev: StoredWorkspace, next: StoredWorkspace) => Promise<void>
+    cloudOp?: (
+      workspaceId: string,
+      uid: string,
+      prev: StoredWorkspace,
+      next: StoredWorkspace
+    ) => Promise<void>
   ) => {
     const prev = workspaceRef.current;
     const next = computeNext(prev);
     workspaceRef.current = next;
     setWorkspace(next);
     if (cloudOp) {
-      enqueueCloudTask((uid) => cloudOp(uid, prev, next));
+      enqueueCloudTask((wsId, uid) => cloudOp(wsId, uid, prev, next));
     }
   };
 
@@ -358,7 +463,8 @@ export default function App() {
           budgetItems: items,
         };
       },
-      (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      (wsId, uid, prev, next) =>
+        syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
     );
   };
 
@@ -392,7 +498,8 @@ export default function App() {
           honorRecipients: rescheduled.honorRecipients,
         };
       },
-      (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+      (wsId, uid, prev, next) =>
+        syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
     );
   };
 
@@ -416,7 +523,8 @@ export default function App() {
               honorRecipients: regenerated.honorRecipients,
             };
           },
-          (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+          (wsId, uid, prev, next) =>
+            syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
         );
         setConfirmModal(null);
       },
@@ -444,7 +552,8 @@ export default function App() {
               honorRecipients: fresh.honorRecipients,
             };
           },
-          (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+          (wsId, uid, prev, next) =>
+            syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
         );
         setConfirmModal(null);
       },
@@ -491,13 +600,13 @@ export default function App() {
           transactions: nextTx,
         };
       },
-      async (uid, prev, next) => {
+      async (wsId, uid, prev, next) => {
         if (isIncomeResync) {
-          await syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current);
+          await syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current);
         } else {
           const docId = sanitizeDocId(tx.id, 'bku');
           const existsInCloud = knownCloudIdsRef.current.transactionIds.has(docId);
-          await saveCloudTransaction(uid, tx, existsInCloud);
+          await saveCloudTransaction(wsId, uid, tx, existsInCloud);
           knownCloudIdsRef.current.transactionIds.add(docId);
         }
       }
@@ -510,9 +619,9 @@ export default function App() {
         ...prev,
         transactions: prev.transactions.filter((t) => t.id !== id),
       }),
-      async (uid) => {
+      async (wsId) => {
         const docId = sanitizeDocId(id, 'bku');
-        await deleteCloudTransaction(uid, docId);
+        await deleteCloudTransaction(wsId, docId);
         knownCloudIdsRef.current.transactionIds.delete(docId);
       }
     );
@@ -530,10 +639,10 @@ export default function App() {
           honorRecipients: nextHonor,
         };
       },
-      async (uid) => {
+      async (wsId, uid) => {
         const docId = sanitizeDocId(rec.id, 'hon');
         const existsInCloud = knownCloudIdsRef.current.honorRecipientIds.has(docId);
-        await saveCloudHonorRecipient(uid, rec, existsInCloud);
+        await saveCloudHonorRecipient(wsId, uid, rec, existsInCloud);
         knownCloudIdsRef.current.honorRecipientIds.add(docId);
       }
     );
@@ -545,9 +654,9 @@ export default function App() {
         ...prev,
         honorRecipients: prev.honorRecipients.filter((h) => h.id !== id),
       }),
-      async (uid) => {
+      async (wsId) => {
         const docId = sanitizeDocId(id, 'hon');
-        await deleteCloudHonorRecipient(uid, docId);
+        await deleteCloudHonorRecipient(wsId, docId);
         knownCloudIdsRef.current.honorRecipientIds.delete(docId);
       }
     );
@@ -567,7 +676,8 @@ export default function App() {
               : b
           ),
         }),
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     } else if (type === 'fix_keterangan_ekskul') {
       commitWorkspaceChange(
@@ -582,7 +692,8 @@ export default function App() {
             };
           }),
         }),
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     } else if (type === 'remove_zero_item') {
       commitWorkspaceChange(
@@ -590,7 +701,8 @@ export default function App() {
           ...prev,
           budgetItems: prev.budgetItems.filter((b) => b.id !== payloadId),
         }),
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     } else if (type === 'sync_bku_from_item') {
       const [itemId, twStr] = payloadId.split('|');
@@ -617,7 +729,8 @@ export default function App() {
           }
           return { ...prev, transactions: filteredOut };
         },
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     } else if (type === 'sync_honor_from_item') {
       const [itemId, twStr] = payloadId.split('|');
@@ -643,7 +756,8 @@ export default function App() {
             ...freshHonorRows,
           ],
         }),
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     } else if (type === 'rapel_tx_after_disbursement') {
       commitWorkspaceChange(
@@ -680,7 +794,8 @@ export default function App() {
             ),
           };
         },
-        (uid, prev, next) => syncWorkspaceDiffToCloud(uid, prev, next, knownCloudIdsRef.current)
+        (wsId, uid, prev, next) =>
+          syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
     }
   };
@@ -850,33 +965,33 @@ export default function App() {
                 <Cloud className="w-3.5 h-3.5 text-blue-900 shrink-0" />
                 <span>Sinkronisasi Cloud</span>
               </div>
-              {authUser ? (
-                <div className="space-y-1.5">
-                  <div className="font-medium text-slate-800 truncate">
-                    {authUser.displayName || authUser.email}
-                  </div>
-                  <div className="font-mono text-[10px] text-slate-500 truncate">
-                    {authUser.email}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSignOutGoogle}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 hover:text-red-700 transition-colors"
-                  >
-                    <LogOut className="w-3 h-3" />
-                    Keluar Akun
-                  </button>
-                </div>
-              ) : (
+              <div className="font-mono text-[10px] text-slate-700 truncate">
+                Ruang: {roomCred.workspaceId}
+              </div>
+              {isCloudConnected && (
                 <button
                   type="button"
-                  onClick={handleSignInGoogle}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+                  onClick={handleCopySidebarShareUrl}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
                 >
-                  <LogIn className="w-3 h-3" />
-                  Masuk dengan Google
+                  {copiedSidebarLink ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {copiedSidebarLink ? 'Tautan Tersalin!' : 'Salin Link Perangkat Lain'}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModule('pengaturan');
+                  setMobileMenuOpen(false);
+                }}
+                className="text-[11px] text-slate-600 hover:text-blue-900 underline underline-offset-2"
+              >
+                Kelola / Gabung Perangkat Lain
+              </button>
             </div>
 
             <div className="pt-2.5 border-t border-slate-100 space-y-0.5">
@@ -899,33 +1014,47 @@ export default function App() {
 
         {/* Main Viewport */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-[1320px] mx-auto w-full">
-          {authReady && !authUser && (
-            <div className="mb-6 bg-white border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <Cloud className="w-5 h-5 text-blue-900 shrink-0 mt-0.5" />
-                <div>
+          {anonBlockedByConsole && !currentCanSync && (
+            <div className="mb-6 bg-white border border-amber-300 rounded-xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1">
                   <div className="text-xs font-semibold text-slate-900">
-                    Aktifkan Sinkronisasi Real-Time Lintas Perangkat
+                    Aktifkan Anonymous Auth 1x di Firebase Console untuk Sinkronisasi Tanpa Login Google
                   </div>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    Masuk dengan akun Google Anda agar data Anggaran, BKU, Kwitansi, dan Honor otomatis tersimpan di Firebase dan dapat dibuka dari HP, tablet, maupun komputer mana saja.
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Agar aplikasi langsung tersinkronisasi real-time tanpa masuk akun Google, buka{' '}
+                    <span className="font-mono">Authentication → Sign-in method → Anonymous → Enable → Save</span>{' '}
+                    pada proyek Firebase Anda, lalu klik Hubungkan Ulang.
                   </p>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <a
+                    href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Buka Firebase Console
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void tryAnonymousConnect()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Hubungkan Ulang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignInGoogle}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    Atau Masuk Google
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={handleSignInGoogle}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Masuk dengan Google
-              </button>
-            </div>
-          )}
-
-          {authUser && !authUser.emailVerified && (
-            <div className="mb-6 bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900">
-              Email akun Anda belum terverifikasi. Harap gunakan akun Google terverifikasi untuk mengaktifkan penyimpanan cloud.
             </div>
           )}
 
@@ -1100,14 +1229,19 @@ export default function App() {
                 } else {
                   commitWorkspaceChange(
                     (prev) => ({ ...prev, school: next }),
-                    (uid) => saveCloudSchoolProfile(uid, next)
+                    (wsId) => saveCloudSchoolProfile(wsId, next)
                   );
                 }
               }}
               onResetAllDefault={handleResetDefault}
-              cloudUserEmail={authUser?.email || null}
-              cloudUserName={authUser?.displayName || null}
+              roomWorkspaceId={roomCred.workspaceId}
+              roomShareUrl={roomShareUrl}
+              isCloudConnected={isCloudConnected}
               isCloudLoading={isCloudLoading}
+              cloudUserEmail={authUser?.isAnonymous ? null : authUser?.email || null}
+              cloudUserName={authUser?.isAnonymous ? null : authUser?.displayName || null}
+              onJoinRoomInput={handleJoinRoomInput}
+              onCreateNewRoom={handleCreateNewRoom}
               onSignInGoogle={handleSignInGoogle}
               onSignOutGoogle={handleSignOutGoogle}
               onForcePushCloud={handleForcePushLocalToCloud}

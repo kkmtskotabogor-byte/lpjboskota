@@ -38,9 +38,117 @@ export interface KnownCloudIds {
   honorRecipientIds: Set<string>;
 }
 
+export interface CloudRoomCredential {
+  workspaceId: string;
+  joinKey: string;
+}
+
+const ROOM_STORAGE_KEY = 'silpj_bos_cloud_room_v1';
 const VALID_ID_RE = /^[a-zA-Z0-9_\-]+$/;
+const VALID_KEY_RE = /^[a-zA-Z0-9_\-]{16,64}$/;
 const DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const MONTH_RE = /^[0-9]{4}-[0-9]{2}$/;
+
+function randomToken(length: number): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
+export function createNewRoomCredential(): CloudRoomCredential {
+  return {
+    workspaceId: `ws-${randomToken(10)}`,
+    joinKey: randomToken(24),
+  };
+}
+
+export function saveStoredRoomCredential(cred: CloudRoomCredential): void {
+  try {
+    localStorage.setItem(ROOM_STORAGE_KEY, JSON.stringify(cred));
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function parseRoomCredentialInput(input: string): CloudRoomCredential | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  try {
+    const maybeUrl = trimmed.startsWith('http')
+      ? new URL(trimmed)
+      : trimmed.startsWith('?')
+      ? new URL(`https://example.com/${trimmed}`)
+      : trimmed.includes('ws=') && trimmed.includes('key=')
+      ? new URL(`https://example.com/?${trimmed.replace(/^\?/, '')}`)
+      : null;
+
+    if (maybeUrl) {
+      const ws = maybeUrl.searchParams.get('ws') || '';
+      const key = maybeUrl.searchParams.get('key') || '';
+      if (VALID_ID_RE.test(ws) && VALID_KEY_RE.test(key)) {
+        return { workspaceId: ws, joinKey: key };
+      }
+    }
+  } catch {
+    // Fall through to colon/pipe separator parsing
+  }
+
+  const parts = trimmed.split(/[:|\s]+/).filter(Boolean);
+  if (parts.length === 2 && VALID_ID_RE.test(parts[0]) && VALID_KEY_RE.test(parts[1])) {
+    return { workspaceId: parts[0], joinKey: parts[1] };
+  }
+
+  return null;
+}
+
+export function loadOrInitRoomCredential(): CloudRoomCredential {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlWs = params.get('ws') || '';
+    const urlKey = params.get('key') || '';
+    if (VALID_ID_RE.test(urlWs) && VALID_KEY_RE.test(urlKey)) {
+      const cred = { workspaceId: urlWs, joinKey: urlKey };
+      saveStoredRoomCredential(cred);
+      return cred;
+    }
+  } catch {
+    // Ignore URL errors
+  }
+
+  try {
+    const raw = localStorage.getItem(ROOM_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CloudRoomCredential>;
+      if (
+        typeof parsed?.workspaceId === 'string' &&
+        VALID_ID_RE.test(parsed.workspaceId) &&
+        typeof parsed?.joinKey === 'string' &&
+        VALID_KEY_RE.test(parsed.joinKey)
+      ) {
+        return { workspaceId: parsed.workspaceId, joinKey: parsed.joinKey };
+      }
+    }
+  } catch {
+    // Ignore JSON parse errors
+  }
+
+  const created = createNewRoomCredential();
+  saveStoredRoomCredential(created);
+  return created;
+}
+
+export function buildRoomShareUrl(cred: CloudRoomCredential): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('ws', cred.workspaceId);
+  url.searchParams.set('key', cred.joinKey);
+  return url.toString();
+}
 
 export function sanitizeDocId(raw: string, fallbackPrefix = 'doc'): string {
   const cleaned = String(raw || '')
@@ -197,6 +305,7 @@ function buildHonorFields(rec: HonorRecipient, isUpdate: boolean) {
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
+  if (user.isAnonymous || !user.emailVerified || !user.email) return;
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const payload = {
@@ -249,45 +358,76 @@ async function commitBatchedOperations(
   }
 }
 
-export async function ensureCloudWorkspaceInitialized(
+export async function ensureCloudRoomInitialized(
   uid: string,
+  cred: CloudRoomCredential,
   localSeedData: CloudWorkspaceData
 ): Promise<'loaded_existing' | 'seeded_new'> {
-  const wsPath = `workspaces/${uid}`;
-  const wsRef = doc(db, 'workspaces', uid);
+  const wsId = sanitizeDocId(cred.workspaceId, 'ws');
+  const wsPath = `workspaces/${wsId}`;
+  const wsRef = doc(db, 'workspaces', wsId);
+  const memberPath = `workspaces/${wsId}/members/${uid}`;
+  const memberRef = doc(db, 'workspaces', wsId, 'members', uid);
 
-  let exists = false;
+  let memberExists = false;
   try {
-    const snap = await getDoc(wsRef);
-    exists = snap.exists();
+    const memberSnap = await getDoc(memberRef);
+    memberExists = memberSnap.exists();
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, wsPath);
+    handleFirestoreError(error, OperationType.GET, memberPath);
   }
 
-  if (exists) {
+  if (memberExists) {
     return 'loaded_existing';
   }
 
-  // Must create parent workspace document BEFORE subcollection batch writes (Master Gate rule)
+  // Try joining an existing room as editor first; if parent doesn't exist, create the room.
+  // Because non-members cannot `get` /workspaces/{wsId}, attempting member create when
+  // workspace already exists succeeds directly when joinKey matches; otherwise create room.
   try {
-    await setDoc(wsRef, {
-      ownerId: uid,
-      school: sanitizeSchoolProfile(localSeedData.school),
+    await setDoc(memberRef, {
+      uid,
+      role: 'editor',
+      joinKey: cred.joinKey,
       createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    });
+    return 'loaded_existing';
+  } catch {
+    // Workspace either doesn't exist yet or joinKey was incorrect for an existing room.
+    // Check if we can create it as a brand-new room (or if joining failed due to wrong key).
+    try {
+      await setDoc(wsRef, {
+        ownerId: uid,
+        joinKey: cred.joinKey,
+        school: sanitizeSchoolProfile(localSeedData.school),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (createErr) {
+      handleFirestoreError(createErr, OperationType.CREATE, wsPath);
+    }
+  }
+
+  try {
+    await setDoc(memberRef, {
+      uid,
+      role: 'owner',
+      joinKey: cred.joinKey,
+      createdAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, wsPath);
+    handleFirestoreError(error, OperationType.CREATE, memberPath);
   }
 
   const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
   localSeedData.budgetItems.forEach((item) => {
     const id = sanitizeDocId(item.id, 'item');
-    const ref = doc(db, 'workspaces', uid, 'budgetItems', id);
+    const ref = doc(db, 'workspaces', wsId, 'budgetItems', id);
     ops.push((batch) =>
       batch.set(ref, {
-        ownerId: uid,
+        workspaceId: wsId,
+        createdBy: uid,
         ...buildBudgetItemFields(item),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -297,10 +437,11 @@ export async function ensureCloudWorkspaceInitialized(
 
   localSeedData.transactions.forEach((tx) => {
     const id = sanitizeDocId(tx.id, 'bku');
-    const ref = doc(db, 'workspaces', uid, 'transactions', id);
+    const ref = doc(db, 'workspaces', wsId, 'transactions', id);
     ops.push((batch) =>
       batch.set(ref, {
-        ownerId: uid,
+        workspaceId: wsId,
+        createdBy: uid,
         ...buildTransactionFields(tx, false),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -310,10 +451,11 @@ export async function ensureCloudWorkspaceInitialized(
 
   localSeedData.honorRecipients.forEach((rec) => {
     const id = sanitizeDocId(rec.id, 'hon');
-    const ref = doc(db, 'workspaces', uid, 'honorRecipients', id);
+    const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
     ops.push((batch) =>
       batch.set(ref, {
-        ownerId: uid,
+        workspaceId: wsId,
+        createdBy: uid,
         ...buildHonorFields(rec, false),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -326,12 +468,13 @@ export async function ensureCloudWorkspaceInitialized(
 }
 
 export function subscribeWorkspaceRealtime(
-  uid: string,
+  workspaceId: string,
   callbacks: {
     onFullSnapshot: (data: CloudWorkspaceData, knownIds: KnownCloudIds) => void;
     onError: (err: Error) => void;
   }
 ): Unsubscribe {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   let latestSchool: SchoolProfile | null = null;
   let latestBudget: BudgetItem[] | null = null;
   let latestTxs: BkuTransaction[] | null = null;
@@ -361,9 +504,9 @@ export function subscribeWorkspaceRealtime(
     }
   };
 
-  const wsPath = `workspaces/${uid}`;
+  const wsPath = `workspaces/${wsId}`;
   const unsubWs = onSnapshot(
-    doc(db, 'workspaces', uid),
+    doc(db, 'workspaces', wsId),
     (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
@@ -381,9 +524,9 @@ export function subscribeWorkspaceRealtime(
     }
   );
 
-  const budgetPath = `workspaces/${uid}/budgetItems`;
+  const budgetPath = `workspaces/${wsId}/budgetItems`;
   const unsubBudget = onSnapshot(
-    query(collection(db, budgetPath), where('ownerId', '==', uid), limit(250)),
+    query(collection(db, budgetPath), where('workspaceId', '==', wsId), limit(250)),
     (snap) => {
       const nextIds = new Set<string>();
       const items: BudgetItem[] = snap.docs.map((d) => {
@@ -420,9 +563,9 @@ export function subscribeWorkspaceRealtime(
     }
   );
 
-  const txPath = `workspaces/${uid}/transactions`;
+  const txPath = `workspaces/${wsId}/transactions`;
   const unsubTx = onSnapshot(
-    query(collection(db, txPath), where('ownerId', '==', uid), limit(500)),
+    query(collection(db, txPath), where('workspaceId', '==', wsId), limit(500)),
     (snap) => {
       const nextIds = new Set<string>();
       const txs: BkuTransaction[] = snap.docs.map((d) => {
@@ -475,9 +618,9 @@ export function subscribeWorkspaceRealtime(
     }
   );
 
-  const honorPath = `workspaces/${uid}/honorRecipients`;
+  const honorPath = `workspaces/${wsId}/honorRecipients`;
   const unsubHonor = onSnapshot(
-    query(collection(db, honorPath), where('ownerId', '==', uid), limit(500)),
+    query(collection(db, honorPath), where('workspaceId', '==', wsId), limit(500)),
     (snap) => {
       const nextIds = new Set<string>();
       const list: HonorRecipient[] = snap.docs.map((d) => {
@@ -530,10 +673,14 @@ export function subscribeWorkspaceRealtime(
   };
 }
 
-export async function saveCloudSchoolProfile(uid: string, school: SchoolProfile): Promise<void> {
-  const wsPath = `workspaces/${uid}`;
+export async function saveCloudSchoolProfile(
+  workspaceId: string,
+  school: SchoolProfile
+): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
+  const wsPath = `workspaces/${wsId}`;
   try {
-    await updateDoc(doc(db, 'workspaces', uid), {
+    await updateDoc(doc(db, 'workspaces', wsId), {
       school: sanitizeSchoolProfile(school),
       updatedAt: serverTimestamp(),
     });
@@ -543,13 +690,15 @@ export async function saveCloudSchoolProfile(uid: string, school: SchoolProfile)
 }
 
 export async function saveCloudTransaction(
-  uid: string,
+  workspaceId: string,
+  actorUid: string,
   tx: BkuTransaction,
   existsInCloud: boolean
 ): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   const id = sanitizeDocId(tx.id, 'bku');
-  const path = `workspaces/${uid}/transactions/${id}`;
-  const ref = doc(db, 'workspaces', uid, 'transactions', id);
+  const path = `workspaces/${wsId}/transactions/${id}`;
+  const ref = doc(db, 'workspaces', wsId, 'transactions', id);
   try {
     if (existsInCloud) {
       await updateDoc(ref, {
@@ -558,7 +707,8 @@ export async function saveCloudTransaction(
       });
     } else {
       await setDoc(ref, {
-        ownerId: uid,
+        workspaceId: wsId,
+        createdBy: actorUid,
         ...buildTransactionFields(tx, false),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -569,24 +719,30 @@ export async function saveCloudTransaction(
   }
 }
 
-export async function deleteCloudTransaction(uid: string, txId: string): Promise<void> {
+export async function deleteCloudTransaction(
+  workspaceId: string,
+  txId: string
+): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   const id = sanitizeDocId(txId, 'bku');
-  const path = `workspaces/${uid}/transactions/${id}`;
+  const path = `workspaces/${wsId}/transactions/${id}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', uid, 'transactions', id));
+    await deleteDoc(doc(db, 'workspaces', wsId, 'transactions', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function saveCloudHonorRecipient(
-  uid: string,
+  workspaceId: string,
+  actorUid: string,
   rec: HonorRecipient,
   existsInCloud: boolean
 ): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   const id = sanitizeDocId(rec.id, 'hon');
-  const path = `workspaces/${uid}/honorRecipients/${id}`;
-  const ref = doc(db, 'workspaces', uid, 'honorRecipients', id);
+  const path = `workspaces/${wsId}/honorRecipients/${id}`;
+  const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
   try {
     if (existsInCloud) {
       await updateDoc(ref, {
@@ -595,7 +751,8 @@ export async function saveCloudHonorRecipient(
       });
     } else {
       await setDoc(ref, {
-        ownerId: uid,
+        workspaceId: wsId,
+        createdBy: actorUid,
         ...buildHonorFields(rec, false),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -606,11 +763,15 @@ export async function saveCloudHonorRecipient(
   }
 }
 
-export async function deleteCloudHonorRecipient(uid: string, honorId: string): Promise<void> {
+export async function deleteCloudHonorRecipient(
+  workspaceId: string,
+  honorId: string
+): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   const id = sanitizeDocId(honorId, 'hon');
-  const path = `workspaces/${uid}/honorRecipients/${id}`;
+  const path = `workspaces/${wsId}/honorRecipients/${id}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', uid, 'honorRecipients', id));
+    await deleteDoc(doc(db, 'workspaces', wsId, 'honorRecipients', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -625,15 +786,21 @@ function stableJson(obj: unknown): string {
  * or deleted documents are written to Firestore (quota-efficient).
  */
 export async function syncWorkspaceDiffToCloud(
-  uid: string,
+  workspaceId: string,
+  actorUid: string,
   prev: CloudWorkspaceData,
   next: CloudWorkspaceData,
-  knownIds: KnownCloudIds
+  knownIds: KnownCloudIds,
+  forceFull = false
 ): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
   const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
-  if (stableJson(sanitizeSchoolProfile(prev.school)) !== stableJson(sanitizeSchoolProfile(next.school))) {
-    const wsRef = doc(db, 'workspaces', uid);
+  if (
+    forceFull ||
+    stableJson(sanitizeSchoolProfile(prev.school)) !== stableJson(sanitizeSchoolProfile(next.school))
+  ) {
+    const wsRef = doc(db, 'workspaces', wsId);
     ops.push((batch) =>
       batch.update(wsRef, {
         school: sanitizeSchoolProfile(next.school),
@@ -652,17 +819,22 @@ export async function syncWorkspaceDiffToCloud(
     const nextFields = buildBudgetItemFields(item);
     const existsInCloud = knownIds.budgetItemIds.has(id);
     if (!existsInCloud) {
-      const ref = doc(db, 'workspaces', uid, 'budgetItems', id);
+      const ref = doc(db, 'workspaces', wsId, 'budgetItems', id);
       ops.push((batch) =>
         batch.set(ref, {
-          ownerId: uid,
+          workspaceId: wsId,
+          createdBy: actorUid,
           ...nextFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
-    } else if (!prevItem || stableJson(buildBudgetItemFields(prevItem)) !== stableJson(nextFields)) {
-      const ref = doc(db, 'workspaces', uid, 'budgetItems', id);
+    } else if (
+      forceFull ||
+      !prevItem ||
+      stableJson(buildBudgetItemFields(prevItem)) !== stableJson(nextFields)
+    ) {
+      const ref = doc(db, 'workspaces', wsId, 'budgetItems', id);
       ops.push((batch) =>
         batch.update(ref, {
           ...nextFields,
@@ -673,7 +845,7 @@ export async function syncWorkspaceDiffToCloud(
   });
   knownIds.budgetItemIds.forEach((id) => {
     if (!nextBudgetIds.has(id)) {
-      const ref = doc(db, 'workspaces', uid, 'budgetItems', id);
+      const ref = doc(db, 'workspaces', wsId, 'budgetItems', id);
       ops.push((batch) => batch.delete(ref));
     }
   });
@@ -687,17 +859,18 @@ export async function syncWorkspaceDiffToCloud(
     const prevTx = prevTxMap.get(id);
     const existsInCloud = knownIds.transactionIds.has(id);
     if (!existsInCloud) {
-      const ref = doc(db, 'workspaces', uid, 'transactions', id);
+      const ref = doc(db, 'workspaces', wsId, 'transactions', id);
       ops.push((batch) =>
         batch.set(ref, {
-          ownerId: uid,
+          workspaceId: wsId,
+          createdBy: actorUid,
           ...buildTransactionFields(tx, false),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
-    } else if (!prevTx || stableJson(prevTx) !== stableJson(tx)) {
-      const ref = doc(db, 'workspaces', uid, 'transactions', id);
+    } else if (forceFull || !prevTx || stableJson(prevTx) !== stableJson(tx)) {
+      const ref = doc(db, 'workspaces', wsId, 'transactions', id);
       ops.push((batch) =>
         batch.update(ref, {
           ...buildTransactionFields(tx, true),
@@ -708,7 +881,7 @@ export async function syncWorkspaceDiffToCloud(
   });
   knownIds.transactionIds.forEach((id) => {
     if (!nextTxIds.has(id)) {
-      const ref = doc(db, 'workspaces', uid, 'transactions', id);
+      const ref = doc(db, 'workspaces', wsId, 'transactions', id);
       ops.push((batch) => batch.delete(ref));
     }
   });
@@ -722,17 +895,18 @@ export async function syncWorkspaceDiffToCloud(
     const prevRec = prevHonorMap.get(id);
     const existsInCloud = knownIds.honorRecipientIds.has(id);
     if (!existsInCloud) {
-      const ref = doc(db, 'workspaces', uid, 'honorRecipients', id);
+      const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
       ops.push((batch) =>
         batch.set(ref, {
-          ownerId: uid,
+          workspaceId: wsId,
+          createdBy: actorUid,
           ...buildHonorFields(rec, false),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
-    } else if (!prevRec || stableJson(prevRec) !== stableJson(rec)) {
-      const ref = doc(db, 'workspaces', uid, 'honorRecipients', id);
+    } else if (forceFull || !prevRec || stableJson(prevRec) !== stableJson(rec)) {
+      const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
       ops.push((batch) =>
         batch.update(ref, {
           ...buildHonorFields(rec, true),
@@ -743,11 +917,11 @@ export async function syncWorkspaceDiffToCloud(
   });
   knownIds.honorRecipientIds.forEach((id) => {
     if (!nextHonorIds.has(id)) {
-      const ref = doc(db, 'workspaces', uid, 'honorRecipients', id);
+      const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
       ops.push((batch) => batch.delete(ref));
     }
   });
 
   if (ops.length === 0) return;
-  await commitBatchedOperations(ops, `workspaces/${uid}`);
+  await commitBatchedOperations(ops, `workspaces/${wsId}`);
 }

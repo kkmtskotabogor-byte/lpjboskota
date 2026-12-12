@@ -25,12 +25,24 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
+    function isVerifiedEmailUser() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Supports both verified Google users and explicitly requested Anonymous device sessions
+    function isAuthorizedUser() {
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
+        request.auth.token.email_verified == true
+      );
+    }
+
     function isOwner(uid) {
-      return isVerifiedUser() && request.auth.uid == uid;
+      return isVerifiedEmailUser() && request.auth.uid == uid;
+    }
+
+    function isValidJoinKey(key) {
+      return key is string && key.size() >= 16 && key.size() <= 64 && key.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidDateStr(s) {
@@ -104,27 +116,38 @@ service cloud.firestore {
 
     function isValidWorkspace(data) {
       return data is map
-        && data.keys().hasAll(['ownerId', 'school', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'school', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['ownerId', 'joinKey', 'school', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'joinKey', 'school', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && isValidJoinKey(data.joinKey)
         && isValidSchoolProfile(data.school)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidWorkspaceMember(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'role', 'joinKey', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'role', 'joinKey', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role in ['owner', 'editor']
+        && isValidJoinKey(data.joinKey)
+        && data.createdAt is timestamp;
+    }
+
     function isValidBudgetItem(data) {
       return data is map
         && data.keys().hasAll([
-          'ownerId', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
+          'workspaceId', 'createdBy', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
           'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
+          'workspaceId', 'createdBy', 'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
           'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.createdBy)
         && data.categoryNo is string && data.categoryNo.size() <= 20
         && data.categoryName is string && data.categoryName.size() <= 200
         && data.kodeRekening is string && data.kodeRekening.size() <= 100
@@ -142,18 +165,18 @@ service cloud.firestore {
     function isValidBkuTransaction(data) {
       return data is map
         && data.keys().hasAll([
-          'ownerId', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
+          'workspaceId', 'createdBy', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
           'jenis', 'nominal', 'penerima', 'jabatanPenerima', 'rincianKwitansi',
           'pph21', 'ppn', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
+          'workspaceId', 'createdBy', 'tanggal', 'triwulan', 'noBukti', 'kodeRekening', 'uraian',
           'jenis', 'nominal', 'budgetItemId', 'penerima', 'jabatanPenerima',
           'rincianKwitansi', 'pph21', 'ppn', 'bulanKewajiban', 'isRapel',
           'statusLunasBayar', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.createdBy)
         && isValidRequiredDateStr(data.tanggal)
         && isValidTriwulan(data.triwulan)
         && data.noBukti is string && data.noBukti.size() >= 1 && data.noBukti.size() <= 100
@@ -177,17 +200,17 @@ service cloud.firestore {
     function isValidHonorRecipient(data) {
       return data is map
         && data.keys().hasAll([
-          'ownerId', 'budgetItemId', 'triwulan', 'nama', 'jabatan', 'golongan',
+          'workspaceId', 'createdBy', 'budgetItemId', 'triwulan', 'nama', 'jabatan', 'golongan',
           'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
           'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'budgetItemId', 'triwulan', 'bulan', 'nama', 'jabatan', 'golongan',
+          'workspaceId', 'createdBy', 'budgetItemId', 'triwulan', 'bulan', 'nama', 'jabatan', 'golongan',
           'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
           'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.createdBy)
         && isValidId(data.budgetItemId)
         && isValidTriwulan(data.triwulan)
         && (!('bulan' in data) || isValidMonthStr(data.bulan))
@@ -205,17 +228,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // --- Pillar 1: Master Gate Helper ---
+    // --- Pillar 1: Master Gate Helpers ---
     function isWorkspaceOwner(workspaceId) {
-      return isVerifiedUser()
+      return isAuthorizedUser()
         && isValidId(workspaceId)
         && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
         && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
     }
 
+    function isWorkspaceMember(workspaceId) {
+      return isAuthorizedUser()
+        && isValidId(workspaceId)
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
     // --- Collection Rules ---
 
-    // 1. User Profiles (PII isolated strictly to owning user)
+    // 1. User Profiles (PII isolated strictly to verified owning user)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -234,74 +264,100 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
-    // 2. Master Workspaces
+    // 2. Master Workspaces (accessible to owner or verified joinKey members)
     match /workspaces/{workspaceId} {
       allow get: if isValidId(workspaceId)
-        && isVerifiedUser()
-        && existing().ownerId == request.auth.uid;
-      allow list: if isVerifiedUser()
+        && isAuthorizedUser()
+        && (existing().ownerId == request.auth.uid || isWorkspaceMember(workspaceId));
+      allow list: if isAuthorizedUser()
         && existing().ownerId == request.auth.uid;
       allow create: if isValidId(workspaceId)
-        && isVerifiedUser()
+        && isAuthorizedUser()
         && isValidWorkspace(incoming())
-        && workspaceId == request.auth.uid
+        && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(workspaceId)
-        && isVerifiedUser()
+        && isAuthorizedUser()
         && isValidWorkspace(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(workspaceId)
         && incoming().ownerId == existing().ownerId
+        && incoming().joinKey == existing().joinKey
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['school', 'updatedAt']);
       allow delete: if isValidId(workspaceId)
-        && isVerifiedUser()
+        && isAuthorizedUser()
         && existing().ownerId == request.auth.uid;
+
+      // 2b. Workspace Members Subcollection (joinKey verified)
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId)
+          && isValidId(memberId)
+          && isAuthorizedUser()
+          && (memberId == request.auth.uid || isWorkspaceOwner(workspaceId));
+        allow list: if false;
+        allow create: if isValidId(workspaceId)
+          && isValidId(memberId)
+          && isAuthorizedUser()
+          && memberId == request.auth.uid
+          && isValidWorkspaceMember(incoming())
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && incoming().joinKey == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.joinKey
+          && (incoming().role == 'editor' || get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(workspaceId)
+          && isValidId(memberId)
+          && isAuthorizedUser()
+          && (memberId == request.auth.uid || isWorkspaceOwner(workspaceId));
+      }
 
       // 3. Budget Items Subcollection
       match /budgetItems/{itemId} {
-        allow get: if isValidId(itemId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow get: if isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidId(itemId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidBudgetItem(incoming())
-          && isWorkspaceOwner(workspaceId)
+          && incoming().workspaceId == workspaceId
+          && incoming().createdBy == request.auth.uid
+          && isWorkspaceMember(workspaceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(itemId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidBudgetItem(incoming())
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
+          && isWorkspaceMember(workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'categoryNo', 'categoryName', 'kodeRekening', 'uraian',
             'jumlah', 'keterangan', 'tw1', 'tw2', 'tw3', 'tw4', 'updatedAt'
           ]);
-        allow delete: if isValidId(itemId)
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid;
+        allow delete: if isValidId(itemId) && isWorkspaceMember(workspaceId);
       }
 
       // 4. BKU Transactions Subcollection
       match /transactions/{txId} {
-        allow get: if isValidId(txId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow get: if isValidId(txId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidId(txId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidBkuTransaction(incoming())
-          && isWorkspaceOwner(workspaceId)
+          && incoming().workspaceId == workspaceId
+          && incoming().createdBy == request.auth.uid
+          && isWorkspaceMember(workspaceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(txId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidBkuTransaction(incoming())
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
+          && isWorkspaceMember(workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -310,27 +366,27 @@ service cloud.firestore {
             'rincianKwitansi', 'pph21', 'ppn', 'bulanKewajiban', 'isRapel',
             'statusLunasBayar', 'updatedAt'
           ]);
-        allow delete: if isValidId(txId)
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid;
+        allow delete: if isValidId(txId) && isWorkspaceMember(workspaceId);
       }
 
       // 5. Honor Recipients Subcollection
       match /honorRecipients/{honorId} {
-        allow get: if isValidId(honorId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow get: if isValidId(honorId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidId(honorId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidHonorRecipient(incoming())
-          && isWorkspaceOwner(workspaceId)
+          && incoming().workspaceId == workspaceId
+          && incoming().createdBy == request.auth.uid
+          && isWorkspaceMember(workspaceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(honorId)
-          && isVerifiedUser()
+          && isAuthorizedUser()
           && isValidHonorRecipient(incoming())
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
+          && isWorkspaceMember(workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -338,9 +394,7 @@ service cloud.firestore {
             'rincianVolume', 'satuanNominal', 'jumlahVolume', 'jumlahBruto',
             'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'updatedAt'
           ]);
-        allow delete: if isValidId(honorId)
-          && isWorkspaceOwner(workspaceId)
-          && existing().ownerId == request.auth.uid;
+        allow delete: if isValidId(honorId) && isWorkspaceMember(workspaceId);
       }
     }
   }

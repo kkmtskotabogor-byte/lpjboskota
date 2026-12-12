@@ -4,6 +4,7 @@ import {
   BkuTransaction,
   BudgetItem,
   HonorRecipient,
+  KwitansiHonorMode,
   SchoolProfile,
   Triwulan,
   TriwulanFilter,
@@ -16,6 +17,7 @@ import {
   isKwitansiLunasBayar,
   terbilangRupiah,
 } from './formatters';
+import { buildKwitansiVouchers } from './kwitansiBuilder';
 
 function getReportDateForFilter(school: SchoolProfile, tw: TriwulanFilter): string {
   if (tw === 1) return formatTanggalIndo(school.tanggalLaporanTw1);
@@ -483,8 +485,15 @@ function drawSingleKwitansi(
   doc.text('Untuk Pembayaran', labelX, topY + 57);
   doc.text(':', colonX, topY + 57);
   const pembayaranText = tx.rincianKwitansi || tx.uraian;
-  const payLines = doc.splitTextToSize(pembayaranText, 127);
-  doc.text(payLines, valX, topY + 57);
+  let payLines = doc.splitTextToSize(pembayaranText, 127);
+  if (payLines.length > 3) {
+    doc.setFontSize(7.6);
+    payLines = doc.splitTextToSize(pembayaranText, 127).slice(0, 4);
+    doc.text(payLines, valX, topY + 56, { lineHeightFactor: 1.05 });
+    doc.setFontSize(8.8);
+  } else {
+    doc.text(payLines, valX, topY + 57);
+  }
 
   const lunasBayar = isKwitansiLunasBayar(tx, school, allTransactions);
 
@@ -570,7 +579,11 @@ export function exportKwitansiPdf(
 ): void {
   const expenses = transactions
     .filter((t) => t.jenis === 'pengeluaran')
-    .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    .sort((a, b) => {
+      const dateCmp = a.tanggal.localeCompare(b.tanggal);
+      if (dateCmp !== 0) return dateCmp;
+      return a.noBukti.localeCompare(b.noBukti, undefined, { numeric: true });
+    });
   if (expenses.length === 0) return;
 
   const refList = allTransactions || transactions;
@@ -805,7 +818,8 @@ export function exportCompleteLpjBundlePdf(
   budgetItems: BudgetItem[],
   transactions: BkuTransaction[],
   honorRecipients: HonorRecipient[],
-  twFilter: TriwulanFilter
+  twFilter: TriwulanFilter,
+  honorReceiptMode: KwitansiHonorMode = 'kolektif'
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -908,9 +922,12 @@ export function exportCompleteLpjBundlePdf(
     );
   }
 
-  const relevantExpenses = transactions
-    .filter((t) => t.jenis === 'pengeluaran' && (twFilter === 'all' || t.triwulan === twFilter))
-    .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+  const relevantExpenses = buildKwitansiVouchers(
+    transactions,
+    budgetItems,
+    honorRecipients,
+    honorReceiptMode
+  ).filter((t) => twFilter === 'all' || t.triwulan === twFilter);
 
   relevantExpenses.forEach((tx, idx) => {
     if (idx % 2 === 0) {

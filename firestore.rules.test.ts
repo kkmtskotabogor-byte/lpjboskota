@@ -13,7 +13,7 @@ const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 
 function simulateRuleCheck(params: {
   op: 'get' | 'list' | 'create' | 'update' | 'delete';
-  collection: 'users' | 'workspaces' | 'members' | 'budgetItems' | 'transactions' | 'honorRecipients';
+  collection: 'users' | 'workspaces' | 'members' | 'budgetItems' | 'transactions' | 'honorRecipients' | 'honorStaff';
   docId?: string;
   workspaceId?: string;
   workspaceExists?: boolean;
@@ -128,6 +128,18 @@ function simulateRuleCheck(params: {
     }
   }
 
+  if (collection === 'honorStaff') {
+    if (!['guru', 'pengelola', 'ekstrakurikuler'].includes(String(incoming.kategori))) {
+      return 'PERMISSION_DENIED';
+    }
+    if (typeof incoming.honorBulanan !== 'number' || incoming.honorBulanan < 0) {
+      return 'PERMISSION_DENIED';
+    }
+    if (typeof incoming.nama !== 'string' || incoming.nama.length < 1 || incoming.nama.length > 200) {
+      return 'PERMISSION_DENIED';
+    }
+  }
+
   return 'ALLOW';
 }
 
@@ -135,6 +147,7 @@ assert.ok(rulesText.includes("rules_version = '2';"));
 assert.ok(rulesText.includes('allow read, write: if false;'));
 assert.ok(rulesText.includes("sign_in_provider == 'anonymous'"));
 assert.ok(blueprint.firestore['/workspaces/{workspaceId}/members/{memberId}']);
+assert.ok(blueprint.firestore['/workspaces/{workspaceId}/honorStaff/{staffId}']);
 
 // Dirty Dozen Assertions
 assert.equal(simulateRuleCheck({ op: 'create', collection: 'workspaces', docId: 'ws-1', auth: null, incoming: { ownerId: 'anonA', joinKey: 'secret_key_1234567890', school: {}, createdAt: 'SERVER_TIME', updatedAt: 'SERVER_TIME' } }), 'PERMISSION_DENIED');
@@ -150,6 +163,8 @@ assert.equal(simulateRuleCheck({ op: 'create', collection: 'transactions', docId
 assert.equal(simulateRuleCheck({ op: 'create', collection: 'transactions', docId: 'tx-1', workspaceId: 'ws-1', isMember: true, auth: { uid: 'anonA', emailVerified: false, provider: 'anonymous' }, incoming: { workspaceId: 'ws-1', createdBy: 'anonA', nominal: -5000, triwulan: 9, uraian: 'x'.repeat(601), createdAt: 'SERVER_TIME', updatedAt: 'SERVER_TIME' } }), 'PERMISSION_DENIED');
 assert.equal(simulateRuleCheck({ op: 'list', collection: 'transactions', workspaceId: 'ws-1', isMember: false, auth: { uid: 'anonB', emailVerified: false, provider: 'anonymous' }, existing: { workspaceId: 'ws-1' } }), 'PERMISSION_DENIED');
 
-// Valid Anonymous Multi-Device Join + Subcollection Sync Check
+// Valid Anonymous Multi-Device Join + Subcollection + HonorStaff Sync Check
 assert.equal(simulateRuleCheck({ op: 'create', collection: 'members', docId: 'anonB', workspaceId: 'ws-1', workspaceOwnerId: 'anonA', workspaceJoinKey: 'secret_key_1234567890', auth: { uid: 'anonB', emailVerified: false, provider: 'anonymous' }, incoming: { uid: 'anonB', role: 'editor', joinKey: 'secret_key_1234567890', createdAt: 'SERVER_TIME' } }), 'ALLOW');
 assert.equal(simulateRuleCheck({ op: 'list', collection: 'transactions', workspaceId: 'ws-1', isMember: true, auth: { uid: 'anonB', emailVerified: false, provider: 'anonymous' }, existing: { workspaceId: 'ws-1' } }), 'ALLOW');
+assert.equal(simulateRuleCheck({ op: 'create', collection: 'honorStaff', docId: 'staff-1', workspaceId: 'ws-1', isMember: true, auth: { uid: 'anonB', emailVerified: false, provider: 'anonymous' }, incoming: { workspaceId: 'ws-1', createdBy: 'anonB', kategori: 'guru', nama: 'Budi, S.Pd.', jabatan: 'Guru Matematika', golongan: 'Non-ASN', tarifPphPercent: 0, honorBulanan: 150000, aktif: true, createdAt: 'SERVER_TIME', updatedAt: 'SERVER_TIME' } }), 'ALLOW');
+assert.equal(simulateRuleCheck({ op: 'create', collection: 'honorStaff', docId: 'staff-bad', workspaceId: 'ws-1', isMember: true, auth: { uid: 'anonB', emailVerified: false, provider: 'anonymous' }, incoming: { workspaceId: 'ws-1', createdBy: 'anonB', kategori: 'invalid_role', nama: 'Budi', honorBulanan: -100, createdAt: 'SERVER_TIME', updatedAt: 'SERVER_TIME' } }), 'PERMISSION_DENIED');

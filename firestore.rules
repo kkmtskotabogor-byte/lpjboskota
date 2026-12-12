@@ -228,6 +228,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHonorStaffMember(data) {
+      return data is map
+        && data.keys().hasAll([
+          'workspaceId', 'createdBy', 'kategori', 'nama', 'jabatan', 'golongan',
+          'tarifPphPercent', 'honorBulanan', 'aktif', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'createdBy', 'kategori', 'budgetItemId', 'nama', 'jabatan',
+          'golongan', 'tarifPphPercent', 'honorBulanan', 'aktif', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.workspaceId)
+        && isValidId(data.createdBy)
+        && data.kategori in ['guru', 'pengelola', 'ekstrakurikuler']
+        && (!('budgetItemId' in data) || (data.budgetItemId is string && data.budgetItemId.size() <= 128 && data.budgetItemId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 200
+        && data.jabatan is string && data.jabatan.size() <= 200
+        && data.golongan is string && data.golongan.size() <= 100
+        && data.tarifPphPercent is number && data.tarifPphPercent >= 0 && data.tarifPphPercent <= 100
+        && data.honorBulanan is number && data.honorBulanan >= 0
+        && data.aktif is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Pillar 1: Master Gate Helpers ---
     function isWorkspaceOwner(workspaceId) {
       return isAuthorizedUser()
@@ -395,6 +419,33 @@ service cloud.firestore {
             'tarifPphPercent', 'pphNominal', 'jumlahNetto', 'updatedAt'
           ]);
         allow delete: if isValidId(honorId) && isWorkspaceMember(workspaceId);
+      }
+
+      // 6. Honor Staff Master Directory Subcollection
+      match /honorStaff/{staffId} {
+        allow get: if isValidId(staffId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isValidId(staffId)
+          && isAuthorizedUser()
+          && isValidHonorStaffMember(incoming())
+          && incoming().workspaceId == workspaceId
+          && incoming().createdBy == request.auth.uid
+          && isWorkspaceMember(workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(staffId)
+          && isAuthorizedUser()
+          && isValidHonorStaffMember(incoming())
+          && isWorkspaceMember(workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kategori', 'budgetItemId', 'nama', 'jabatan', 'golongan',
+            'tarifPphPercent', 'honorBulanan', 'aktif', 'updatedAt'
+          ]);
+        allow delete: if isValidId(staffId) && isWorkspaceMember(workspaceId);
       }
     }
   }

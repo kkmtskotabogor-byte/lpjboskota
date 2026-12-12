@@ -76,8 +76,40 @@ export interface HonorRecipient {
   jumlahNetto: number;
 }
 
+export type HonorStaffKategori = 'guru' | 'pengelola' | 'ekstrakurikuler';
+
+export interface HonorStaffMember {
+  id: string;
+  kategori: HonorStaffKategori;
+  budgetItemId?: string;
+  nama: string;
+  jabatan: string;
+  golongan: string;
+  tarifPphPercent: number;
+  honorBulanan: number;
+  aktif: boolean;
+}
+
+export type KwitansiHonorMode = 'kolektif' | 'per_guru';
+
+export interface ExpandedKwitansiTransaction extends BkuTransaction {
+  sourceTxId?: string;
+  sourceHonorId?: string;
+  isPerGuruSplit?: boolean;
+  splitIndex?: number;
+  splitCount?: number;
+}
+
 export type ValidationSeverity = 'error' | 'warning' | 'valid';
-export type LpjModuleKey = 'ringkasan' | 'anggaran' | 'bku' | 'kwitansi' | 'honor' | 'validasi' | 'pengaturan';
+export type LpjModuleKey =
+  | 'ringkasan'
+  | 'anggaran'
+  | 'bku'
+  | 'kwitansi'
+  | 'honor'
+  | 'guru_honor'
+  | 'validasi'
+  | 'pengaturan';
 
 export interface ValidationIssue {
   id: string;

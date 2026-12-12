@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Authorized Sessions (Anonymous + Verified Accounts)**: All operations require `request.auth != null` AND either `request.auth.token.firebase.sign_in_provider == 'anonymous'` (explicitly supported for instant login-free device sync) or `request.auth.token.email_verified == true`.
 2. **Workspace Membership & JoinKey Gate**: Cross-device access to `/workspaces/{workspaceId}` and its subcollections requires verified membership in `/workspaces/{workspaceId}/members/{request.auth.uid}` (or being `ownerId`). Joining a workspace as an `editor` requires presenting the exact 16–64 char `joinKey` matching the parent workspace document.
-3. **Path Variable Hardening**: Every single-document ID (`userId`, `workspaceId`, `memberId`, `itemId`, `txId`, `honorId`) must match `^[a-zA-Z0-9_\-]+$` and be at most 128 characters.
+3. **Path Variable Hardening**: Every single-document ID (`userId`, `workspaceId`, `memberId`, `itemId`, `txId`, `honorId`, `staffId`) must match `^[a-zA-Z0-9_\-]+$` and be at most 128 characters.
 4. **Immutable Ownership, JoinKey & Temporal Integrity**: `ownerId`, `joinKey`, `workspaceId`, `createdBy`, and `createdAt` cannot be changed after creation. `createdAt` on create and `updatedAt` on create/update must strictly equal `request.time`.
 5. **Schema & Volumetric Bounds**: All fields are strictly allowlisted with `hasAll` / `hasOnly` on create, `affectedKeys().hasOnly(...)` on update, numeric non-negativity checks, enum checks, regex patterns, and bounded string `.size()` constraints.
 

@@ -5,6 +5,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -20,6 +21,8 @@ import {
   BkuTransaction,
   BudgetItem,
   HonorRecipient,
+  HonorStaffKategori,
+  HonorStaffMember,
   SchoolProfile,
   Triwulan,
 } from '../types/lpj';
@@ -30,12 +33,14 @@ export interface CloudWorkspaceData {
   budgetItems: BudgetItem[];
   transactions: BkuTransaction[];
   honorRecipients: HonorRecipient[];
+  honorStaff: HonorStaffMember[];
 }
 
 export interface KnownCloudIds {
   budgetItemIds: Set<string>;
   transactionIds: Set<string>;
   honorRecipientIds: Set<string>;
+  honorStaffIds: Set<string>;
 }
 
 export interface CloudRoomCredential {
@@ -304,6 +309,31 @@ function buildHonorFields(rec: HonorRecipient, isUpdate: boolean) {
   return base;
 }
 
+function clampStaffKategori(val: unknown): HonorStaffKategori {
+  if (val === 'pengelola' || val === 'ekstrakurikuler') return val;
+  return 'guru';
+}
+
+function buildHonorStaffFields(staff: HonorStaffMember, isUpdate: boolean) {
+  const base: Record<string, unknown> = {
+    kategori: clampStaffKategori(staff.kategori),
+    nama: clampStr(staff.nama, 200) || 'Guru / Penerima Honor',
+    jabatan: clampStr(staff.jabatan, 200),
+    golongan: clampStr(staff.golongan, 100),
+    tarifPphPercent: Math.min(100, clampNum(staff.tarifPphPercent)),
+    honorBulanan: clampNum(staff.honorBulanan),
+    aktif: Boolean(staff.aktif),
+  };
+
+  if (staff.budgetItemId) {
+    base.budgetItemId = sanitizeDocId(staff.budgetItemId, 'item');
+  } else if (isUpdate) {
+    base.budgetItemId = deleteField();
+  }
+
+  return base;
+}
+
 export async function upsertUserProfile(user: User): Promise<void> {
   if (user.isAnonymous || !user.emailVerified || !user.email) return;
   const userPath = `users/${user.uid}`;
@@ -377,7 +407,41 @@ export async function ensureCloudRoomInitialized(
     handleFirestoreError(error, OperationType.GET, memberPath);
   }
 
+  const migrateLegacyHonorStaffIfNeeded = async () => {
+    if (localSeedData.honorStaff.length === 0) return;
+    try {
+      const existingStaffSnap = await getDocs(
+        query(collection(db, 'workspaces', wsId, 'honorStaff'), where('workspaceId', '==', wsId), limit(1))
+      );
+      if (!existingStaffSnap.empty) return;
+
+      const existingHonorSnap = await getDocs(
+        query(collection(db, 'workspaces', wsId, 'honorRecipients'), where('workspaceId', '==', wsId), limit(1))
+      );
+      if (existingHonorSnap.empty) return;
+
+      const migrateOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      localSeedData.honorStaff.forEach((st) => {
+        const id = sanitizeDocId(st.id, 'staff');
+        const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
+        migrateOps.push((batch) =>
+          batch.set(ref, {
+            workspaceId: wsId,
+            createdBy: uid,
+            ...buildHonorStaffFields(st, false),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      });
+      await commitBatchedOperations(migrateOps, `${wsPath}/honorStaff`);
+    } catch {
+      // Non-fatal migration check
+    }
+  };
+
   if (memberExists) {
+    await migrateLegacyHonorStaffIfNeeded();
     return 'loaded_existing';
   }
 
@@ -391,6 +455,7 @@ export async function ensureCloudRoomInitialized(
       joinKey: cred.joinKey,
       createdAt: serverTimestamp(),
     });
+    await migrateLegacyHonorStaffIfNeeded();
     return 'loaded_existing';
   } catch {
     // Workspace either doesn't exist yet or joinKey was incorrect for an existing room.
@@ -463,6 +528,20 @@ export async function ensureCloudRoomInitialized(
     );
   });
 
+  localSeedData.honorStaff.forEach((st) => {
+    const id = sanitizeDocId(st.id, 'staff');
+    const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
+    ops.push((batch) =>
+      batch.set(ref, {
+        workspaceId: wsId,
+        createdBy: uid,
+        ...buildHonorStaffFields(st, false),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
   await commitBatchedOperations(ops, wsPath);
   return 'seeded_new';
 }
@@ -479,26 +558,30 @@ export function subscribeWorkspaceRealtime(
   let latestBudget: BudgetItem[] | null = null;
   let latestTxs: BkuTransaction[] | null = null;
   let latestHonor: HonorRecipient[] | null = null;
+  let latestStaff: HonorStaffMember[] | null = null;
 
   const knownIds: KnownCloudIds = {
     budgetItemIds: new Set(),
     transactionIds: new Set(),
     honorRecipientIds: new Set(),
+    honorStaffIds: new Set(),
   };
 
   const emitIfReady = () => {
-    if (latestSchool && latestBudget && latestTxs && latestHonor) {
+    if (latestSchool && latestBudget && latestTxs && latestHonor && latestStaff) {
       callbacks.onFullSnapshot(
         {
           school: latestSchool,
           budgetItems: latestBudget,
           transactions: latestTxs,
           honorRecipients: latestHonor,
+          honorStaff: latestStaff,
         },
         {
           budgetItemIds: new Set(knownIds.budgetItemIds),
           transactionIds: new Set(knownIds.transactionIds),
           honorRecipientIds: new Set(knownIds.honorRecipientIds),
+          honorStaffIds: new Set(knownIds.honorStaffIds),
         }
       );
     }
@@ -665,11 +748,59 @@ export function subscribeWorkspaceRealtime(
     }
   );
 
+  const staffPath = `workspaces/${wsId}/honorStaff`;
+  const unsubStaff = onSnapshot(
+    query(collection(db, staffPath), where('workspaceId', '==', wsId), limit(250)),
+    (snap) => {
+      const nextIds = new Set<string>();
+      const list: HonorStaffMember[] = snap.docs.map((d) => {
+        nextIds.add(d.id);
+        const raw = d.data();
+        const st: HonorStaffMember = {
+          id: d.id,
+          kategori: clampStaffKategori(raw.kategori),
+          nama: String(raw.nama ?? ''),
+          jabatan: String(raw.jabatan ?? ''),
+          golongan: String(raw.golongan ?? ''),
+          tarifPphPercent: Number(raw.tarifPphPercent ?? 0),
+          honorBulanan: Number(raw.honorBulanan ?? 0),
+          aktif: raw.aktif !== false,
+        };
+        if (typeof raw.budgetItemId === 'string' && raw.budgetItemId) {
+          st.budgetItemId = raw.budgetItemId;
+        }
+        return st;
+      });
+      const roleOrder: Record<HonorStaffKategori, number> = {
+        guru: 1,
+        pengelola: 2,
+        ekstrakurikuler: 3,
+      };
+      list.sort(
+        (a, b) =>
+          roleOrder[a.kategori] - roleOrder[b.kategori] ||
+          a.nama.localeCompare(b.nama) ||
+          a.id.localeCompare(b.id)
+      );
+      knownIds.honorStaffIds = nextIds;
+      latestStaff = list;
+      emitIfReady();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, staffPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped as Error);
+      }
+    }
+  );
+
   return () => {
     unsubWs();
     unsubBudget();
     unsubTx();
     unsubHonor();
+    unsubStaff();
   };
 }
 
@@ -772,6 +903,50 @@ export async function deleteCloudHonorRecipient(
   const path = `workspaces/${wsId}/honorRecipients/${id}`;
   try {
     await deleteDoc(doc(db, 'workspaces', wsId, 'honorRecipients', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCloudHonorStaffMember(
+  workspaceId: string,
+  actorUid: string,
+  staff: HonorStaffMember,
+  existsInCloud: boolean
+): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
+  const id = sanitizeDocId(staff.id, 'staff');
+  const path = `workspaces/${wsId}/honorStaff/${id}`;
+  const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
+  try {
+    if (existsInCloud) {
+      await updateDoc(ref, {
+        ...buildHonorStaffFields(staff, true),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        workspaceId: wsId,
+        createdBy: actorUid,
+        ...buildHonorStaffFields(staff, false),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCloudHonorStaffMember(
+  workspaceId: string,
+  staffId: string
+): Promise<void> {
+  const wsId = sanitizeDocId(workspaceId, 'ws');
+  const id = sanitizeDocId(staffId, 'staff');
+  const path = `workspaces/${wsId}/honorStaff/${id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', wsId, 'honorStaff', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -918,6 +1093,42 @@ export async function syncWorkspaceDiffToCloud(
   knownIds.honorRecipientIds.forEach((id) => {
     if (!nextHonorIds.has(id)) {
       const ref = doc(db, 'workspaces', wsId, 'honorRecipients', id);
+      ops.push((batch) => batch.delete(ref));
+    }
+  });
+
+  // Diff honorStaff
+  const prevStaffMap = new Map(prev.honorStaff.map((s) => [sanitizeDocId(s.id, 'staff'), s]));
+  const nextStaffIds = new Set<string>();
+  next.honorStaff.forEach((st) => {
+    const id = sanitizeDocId(st.id, 'staff');
+    nextStaffIds.add(id);
+    const prevSt = prevStaffMap.get(id);
+    const existsInCloud = knownIds.honorStaffIds.has(id);
+    if (!existsInCloud) {
+      const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
+      ops.push((batch) =>
+        batch.set(ref, {
+          workspaceId: wsId,
+          createdBy: actorUid,
+          ...buildHonorStaffFields(st, false),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else if (forceFull || !prevSt || stableJson(prevSt) !== stableJson(st)) {
+      const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
+      ops.push((batch) =>
+        batch.update(ref, {
+          ...buildHonorStaffFields(st, true),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  knownIds.honorStaffIds.forEach((id) => {
+    if (!nextStaffIds.has(id)) {
+      const ref = doc(db, 'workspaces', wsId, 'honorStaff', id);
       ops.push((batch) => batch.delete(ref));
     }
   });

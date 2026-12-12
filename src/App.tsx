@@ -15,6 +15,7 @@ import {
   Menu,
   Receipt,
   RefreshCw,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -22,6 +23,8 @@ import {
   BkuTransaction,
   BudgetItem,
   HonorRecipient,
+  HonorStaffMember,
+  KwitansiHonorMode,
   LpjModuleKey,
   SchoolProfile,
   Triwulan,
@@ -40,6 +43,7 @@ import {
   type CloudRoomCredential,
   createNewRoomCredential,
   deleteCloudHonorRecipient,
+  deleteCloudHonorStaffMember,
   deleteCloudTransaction,
   ensureCloudRoomInitialized,
   type KnownCloudIds,
@@ -47,6 +51,7 @@ import {
   parseRoomCredentialInput,
   sanitizeDocId,
   saveCloudHonorRecipient,
+  saveCloudHonorStaffMember,
   saveCloudSchoolProfile,
   saveCloudTransaction,
   saveStoredRoomCredential,
@@ -58,8 +63,10 @@ import {
   generateBkuAndHonorFromBudget,
   INITIAL_BUDGET_ITEMS,
   INITIAL_GENERATED,
+  INITIAL_HONOR_STAFF,
   INITIAL_SCHOOL_PROFILE,
   rescheduleTransactionsForDisbursement,
+  syncHonorStaffToLpjRecords,
 } from './data/initialLpjData';
 import { runAutomaticValidation } from './utils/validationEngine';
 import {
@@ -82,19 +89,34 @@ import { AnggaranModule } from './components/AnggaranModule';
 import { BkuModule } from './components/BkuModule';
 import { KwitansiModule } from './components/KwitansiModule';
 import { HonorModule } from './components/HonorModule';
+import { MasterGuruHonorModule } from './components/MasterGuruHonorModule';
 import {
   PengaturanSekolahModule,
   ValidasiModule,
 } from './components/ValidasiAndSettings';
 
+import { buildKwitansiVouchers } from './utils/kwitansiBuilder';
+
 const STORAGE_KEY = 'silpj_bos_workspace_v3';
 const PREV_STORAGE_KEYS = ['silpj_bos_workspace_v2', 'silpj_bos_workspace_v1'];
+const HONOR_MODE_STORAGE_KEY = 'silpj_bos_kwitansi_honor_mode_v1';
+
+function loadHonorReceiptMode(): KwitansiHonorMode {
+  try {
+    const saved = localStorage.getItem(HONOR_MODE_STORAGE_KEY);
+    if (saved === 'per_guru' || saved === 'kolektif') return saved;
+  } catch {
+    // Ignore storage read failure
+  }
+  return 'kolektif';
+}
 
 interface StoredWorkspace {
   school: SchoolProfile;
   budgetItems: BudgetItem[];
   transactions: BkuTransaction[];
   honorRecipients: HonorRecipient[];
+  honorStaff: HonorStaffMember[];
 }
 
 function getDisbursementMap(school: SchoolProfile): Record<Triwulan, string> {
@@ -115,6 +137,10 @@ function loadInitialWorkspace(): StoredWorkspace {
         return {
           ...parsed,
           school: { ...INITIAL_SCHOOL_PROFILE, ...parsed.school },
+          honorStaff:
+            Array.isArray(parsed.honorStaff) && parsed.honorStaff.length > 0
+              ? parsed.honorStaff
+              : INITIAL_HONOR_STAFF,
         };
       }
     }
@@ -131,13 +157,15 @@ function loadInitialWorkspace(): StoredWorkspace {
           const regenerated = generateBkuAndHonorFromBudget(
             legacy.budgetItems,
             mergedSchool.tahunAnggaran,
-            getDisbursementMap(mergedSchool)
+            getDisbursementMap(mergedSchool),
+            INITIAL_HONOR_STAFF
           );
           return {
             school: mergedSchool,
             budgetItems: legacy.budgetItems,
             transactions: regenerated.transactions,
             honorRecipients: regenerated.honorRecipients,
+            honorStaff: INITIAL_HONOR_STAFF,
           };
         }
       }
@@ -150,6 +178,7 @@ function loadInitialWorkspace(): StoredWorkspace {
     budgetItems: INITIAL_BUDGET_ITEMS,
     transactions: INITIAL_GENERATED.transactions,
     honorRecipients: INITIAL_GENERATED.honorRecipients,
+    honorStaff: INITIAL_HONOR_STAFF,
   };
 }
 
@@ -159,6 +188,7 @@ const MODULE_LABELS: Record<LpjModuleKey, string> = {
   bku: 'Buku Kas Umum',
   kwitansi: 'Kwitansi BOS',
   honor: 'Daftar Honor',
+  guru_honor: 'Master Guru & Honor',
   validasi: 'Validasi Otomatis',
   pengaturan: 'Identitas Sekolah',
 };
@@ -168,6 +198,8 @@ export default function App() {
   const workspaceRef = useRef<StoredWorkspace>(workspace);
   const [activeModule, setActiveModule] = useState<LpjModuleKey>('ringkasan');
   const [twFilter, setTwFilter] = useState<TriwulanFilter>('all');
+  const [honorReceiptMode, setHonorReceiptMode] =
+    useState<KwitansiHonorMode>(loadHonorReceiptMode);
   const [selectedKwitansiTxId, setSelectedKwitansiTxId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [confirmModal, setConfirmModal] = useState<{
@@ -193,6 +225,7 @@ export default function App() {
     budgetItemIds: new Set(),
     transactionIds: new Set(),
     honorRecipientIds: new Set(),
+    honorStaffIds: new Set(),
   });
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -204,6 +237,14 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [workspace]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HONOR_MODE_STORAGE_KEY, honorReceiptMode);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [honorReceiptMode]);
 
   const tryAnonymousConnect = async () => {
     setAnonBlockedByConsole(false);
@@ -449,7 +490,8 @@ export default function App() {
           const regenerated = generateBkuAndHonorFromBudget(
             items,
             prev.school.tahunAnggaran,
-            getDisbursementMap(prev.school)
+            getDisbursementMap(prev.school),
+            prev.honorStaff
           );
           return {
             ...prev,
@@ -507,7 +549,7 @@ export default function App() {
     setConfirmModal({
       title: 'Sinkronkan Ulang BKU, Kwitansi & Daftar Honor?',
       description:
-        'Tindakan ini akan menyusun ulang transaksi Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honorarium agar 100% sesuai dengan tabel Anggaran BOS Triwulan 1–4 dan jadwal pencairan dana masuk saat ini.',
+        'Tindakan ini akan menyusun ulang transaksi Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honorarium agar 100% sesuai dengan tabel Anggaran BOS Triwulan 1–4, Master Nama Guru/Pengelola/Ekskul, dan jadwal pencairan dana masuk saat ini.',
       confirmLabel: 'Ya, Sinkronkan Sekarang',
       onConfirm: () => {
         commitWorkspaceChange(
@@ -515,7 +557,8 @@ export default function App() {
             const regenerated = generateBkuAndHonorFromBudget(
               prev.budgetItems,
               prev.school.tahunAnggaran,
-              getDisbursementMap(prev.school)
+              getDisbursementMap(prev.school),
+              prev.honorStaff
             );
             return {
               ...prev,
@@ -535,7 +578,7 @@ export default function App() {
     setConfirmModal({
       title: 'Kembalikan ke Data Awal Excel?',
       description:
-        'Seluruh perubahan pada Anggaran, Buku Kas Umum, Kwitansi, dan Daftar Penerimaan Honor akan dikembalikan sesuai data anggaran awal (Total Pagu Rp 113.250.000).',
+        'Seluruh perubahan pada Anggaran, Buku Kas Umum, Kwitansi, Master Guru, dan Daftar Penerimaan Honor akan dikembalikan sesuai data awal (Total Pagu Rp 113.250.000).',
       confirmLabel: 'Kembalikan Data Awal',
       onConfirm: () => {
         commitWorkspaceChange(
@@ -543,13 +586,15 @@ export default function App() {
             const fresh = generateBkuAndHonorFromBudget(
               INITIAL_BUDGET_ITEMS,
               INITIAL_SCHOOL_PROFILE.tahunAnggaran,
-              getDisbursementMap(INITIAL_SCHOOL_PROFILE)
+              getDisbursementMap(INITIAL_SCHOOL_PROFILE),
+              INITIAL_HONOR_STAFF
             );
             return {
               school: INITIAL_SCHOOL_PROFILE,
               budgetItems: INITIAL_BUDGET_ITEMS,
               transactions: fresh.transactions,
               honorRecipients: fresh.honorRecipients,
+              honorStaff: INITIAL_HONOR_STAFF,
             };
           },
           (wsId, uid, prev, next) =>
@@ -662,6 +707,100 @@ export default function App() {
     );
   };
 
+  const handleSaveHonorStaff = (staff: HonorStaffMember, autoApplyToLpj: boolean) => {
+    commitWorkspaceChange(
+      (prev) => {
+        const exists = prev.honorStaff.some((s) => s.id === staff.id);
+        const nextStaff = exists
+          ? prev.honorStaff.map((s) => (s.id === staff.id ? staff : s))
+          : [...prev.honorStaff, staff];
+
+        if (!autoApplyToLpj) {
+          return { ...prev, honorStaff: nextStaff };
+        }
+
+        const synced = syncHonorStaffToLpjRecords({
+          budgetItems: prev.budgetItems,
+          transactions: prev.transactions,
+          school: prev.school,
+          staffList: nextStaff,
+          nominalMode: 'proportional',
+        });
+
+        return {
+          ...prev,
+          honorStaff: nextStaff,
+          transactions: synced.transactions,
+          honorRecipients: synced.honorRecipients,
+        };
+      },
+      async (wsId, uid, prev, next) => {
+        if (autoApplyToLpj) {
+          await syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current);
+        } else {
+          const docId = sanitizeDocId(staff.id, 'staff');
+          const existsInCloud = knownCloudIdsRef.current.honorStaffIds.has(docId);
+          await saveCloudHonorStaffMember(wsId, uid, staff, existsInCloud);
+          knownCloudIdsRef.current.honorStaffIds.add(docId);
+        }
+      }
+    );
+  };
+
+  const handleDeleteHonorStaff = (staffId: string, autoApplyToLpj: boolean) => {
+    commitWorkspaceChange(
+      (prev) => {
+        const nextStaff = prev.honorStaff.filter((s) => s.id !== staffId);
+        if (!autoApplyToLpj) {
+          return { ...prev, honorStaff: nextStaff };
+        }
+        const synced = syncHonorStaffToLpjRecords({
+          budgetItems: prev.budgetItems,
+          transactions: prev.transactions,
+          school: prev.school,
+          staffList: nextStaff,
+          nominalMode: 'proportional',
+        });
+        return {
+          ...prev,
+          honorStaff: nextStaff,
+          transactions: synced.transactions,
+          honorRecipients: synced.honorRecipients,
+        };
+      },
+      async (wsId, uid, prev, next) => {
+        if (autoApplyToLpj) {
+          await syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current);
+        } else {
+          const docId = sanitizeDocId(staffId, 'staff');
+          await deleteCloudHonorStaffMember(wsId, docId);
+          knownCloudIdsRef.current.honorStaffIds.delete(docId);
+        }
+      }
+    );
+  };
+
+  const handleApplyHonorStaffToLpj = (mode: 'proportional' | 'nominal_master') => {
+    commitWorkspaceChange(
+      (prev) => {
+        const synced = syncHonorStaffToLpjRecords({
+          budgetItems: prev.budgetItems,
+          transactions: prev.transactions,
+          school: prev.school,
+          staffList: prev.honorStaff,
+          nominalMode: mode,
+        });
+        return {
+          ...prev,
+          transactions: synced.transactions,
+          honorRecipients: synced.honorRecipients,
+        };
+      },
+      (wsId, uid, prev, next) =>
+        syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
+    );
+  };
+
   const handleApplyValidationFix = (issue: ValidationIssue) => {
     if (!issue.fixAction) return;
     const { type, payloadId } = issue.fixAction;
@@ -713,7 +852,8 @@ export default function App() {
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
         workspaceRef.current.school.tahunAnggaran,
-        getDisbursementMap(workspaceRef.current.school)
+        getDisbursementMap(workspaceRef.current.school),
+        workspaceRef.current.honorStaff
       );
       const replacementTxs = regeneratedSingle.transactions.filter(
         (t) => t.jenis === 'pengeluaran' && t.triwulan === tw
@@ -740,7 +880,8 @@ export default function App() {
       const regeneratedSingle = generateBkuAndHonorFromBudget(
         [item],
         workspaceRef.current.school.tahunAnggaran,
-        getDisbursementMap(workspaceRef.current.school)
+        getDisbursementMap(workspaceRef.current.school),
+        workspaceRef.current.honorStaff
       );
       const freshHonorRows = regeneratedSingle.honorRecipients.filter(
         (h) => h.budgetItemId === itemId && h.triwulan === tw
@@ -811,6 +952,12 @@ export default function App() {
     { id: 'bku', label: 'Buku Kas Umum', icon: BookOpen },
     { id: 'kwitansi', label: 'Kwitansi BOS', icon: Receipt },
     { id: 'honor', label: 'Daftar Honorarium', icon: Users },
+    {
+      id: 'guru_honor',
+      label: 'Master Guru & Honor',
+      icon: UserCog,
+      meta: `${workspace.honorStaff.filter((s) => s.aktif).length} org`,
+    },
     {
       id: 'validasi',
       label: 'Validasi Otomatis',
@@ -886,7 +1033,8 @@ export default function App() {
                 workspace.budgetItems,
                 workspace.transactions,
                 workspace.honorRecipients,
-                twFilter
+                twFilter,
+                honorReceiptMode
               )
             }
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
@@ -1078,6 +1226,7 @@ export default function App() {
               honorRecipients={workspace.honorRecipients}
               validationIssues={validationIssues}
               twFilter={twFilter}
+              honorReceiptMode={honorReceiptMode}
               onChangeTwFilter={setTwFilter}
               onNavigate={setActiveModule}
               onExportBundlePdf={() =>
@@ -1086,7 +1235,8 @@ export default function App() {
                   workspace.budgetItems,
                   workspace.transactions,
                   workspace.honorRecipients,
-                  twFilter
+                  twFilter,
+                  honorReceiptMode
                 )
               }
               onExportRkasPdf={() =>
@@ -1095,16 +1245,20 @@ export default function App() {
               onExportBkuPdf={() =>
                 exportBkuPdf(workspace.school, workspace.transactions, twFilter)
               }
-              onExportKwitansiPdf={() =>
+              onExportKwitansiPdf={() => {
+                const expanded = buildKwitansiVouchers(
+                  workspace.transactions,
+                  workspace.budgetItems,
+                  workspace.honorRecipients,
+                  honorReceiptMode
+                ).filter((t) => twFilter === 'all' || t.triwulan === twFilter);
                 exportKwitansiPdf(
                   workspace.school,
-                  workspace.transactions.filter(
-                    (t) => twFilter === 'all' || t.triwulan === twFilter
-                  ),
+                  expanded,
                   twFilter === 'all' ? 'TW1-4' : `TW${twFilter}`,
                   workspace.transactions
-                )
-              }
+                );
+              }}
               onExportHonorPdf={() =>
                 exportHonorPdf(
                   workspace.school,
@@ -1169,12 +1323,17 @@ export default function App() {
           {activeModule === 'kwitansi' && (
             <KwitansiModule
               school={workspace.school}
+              budgetItems={workspace.budgetItems}
               transactions={workspace.transactions}
+              honorRecipients={workspace.honorRecipients}
               selectedTxId={selectedKwitansiTxId}
               twFilter={twFilter}
+              honorReceiptMode={honorReceiptMode}
               onChangeTwFilter={setTwFilter}
+              onChangeHonorReceiptMode={setHonorReceiptMode}
               onSelectTx={setSelectedKwitansiTxId}
               onSaveTransaction={handleSaveTransaction}
+              onSaveHonorRecipient={handleSaveHonorRecipient}
               onExportSingleKwitansiPdf={(tx) =>
                 exportKwitansiPdf(workspace.school, [tx], tx.noBukti, workspace.transactions)
               }
@@ -1193,6 +1352,7 @@ export default function App() {
               onChangeTwFilter={setTwFilter}
               onSaveRecipient={handleSaveHonorRecipient}
               onDeleteRecipient={handleDeleteHonorRecipient}
+              onOpenMasterGuru={() => setActiveModule('guru_honor')}
               onExportHonorPdf={(budgetItemId, tw, monthFilter) =>
                 exportHonorPdf(
                   workspace.school,
@@ -1204,6 +1364,17 @@ export default function App() {
                   workspace.transactions
                 )
               }
+            />
+          )}
+
+          {activeModule === 'guru_honor' && (
+            <MasterGuruHonorModule
+              budgetItems={workspace.budgetItems}
+              honorStaff={workspace.honorStaff}
+              onSaveStaff={handleSaveHonorStaff}
+              onDeleteStaff={handleDeleteHonorStaff}
+              onApplyStaffToLpj={handleApplyHonorStaffToLpj}
+              onNavigateHonor={() => setActiveModule('honor')}
             />
           )}
 

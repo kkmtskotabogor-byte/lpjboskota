@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  UserCog,
 } from 'lucide-react';
 import {
   BkuTransaction,
@@ -24,6 +25,7 @@ interface HonorModuleProps {
   onChangeTwFilter: (tw: TriwulanFilter) => void;
   onSaveRecipient: (rec: HonorRecipient) => void;
   onDeleteRecipient: (id: string) => void;
+  onOpenMasterGuru?: () => void;
   onExportHonorPdf: (
     budgetItemId: string | 'all',
     tw: TriwulanFilter,
@@ -39,6 +41,7 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
   onChangeTwFilter,
   onSaveRecipient,
   onDeleteRecipient,
+  onOpenMasterGuru,
   onExportHonorPdf,
 }) => {
   const honorItems = useMemo(() => {
@@ -263,6 +266,17 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenMasterGuru && (
+            <button
+              type="button"
+              onClick={onOpenMasterGuru}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <UserCog className="w-3.5 h-3.5" />
+              Kelola Nama Guru, Pengelola &amp; Ekskul
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openAddForm}

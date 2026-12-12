@@ -332,6 +332,55 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HonorStaffMember": {
+      "title": "HonorStaffMember",
+      "description": "Master directory entry for honorarium recipients (Guru, Tim Pengelola BOS, and Pembina Ekstrakurikuler).",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kategori": {
+          "type": "string",
+          "enum": ["guru", "pengelola", "ekstrakurikuler"]
+        },
+        "budgetItemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "jabatan": { "type": "string", "maxLength": 200 },
+        "golongan": { "type": "string", "maxLength": 100 },
+        "tarifPphPercent": { "type": "number" },
+        "honorBulanan": { "type": "number" },
+        "aktif": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId",
+        "createdBy",
+        "kategori",
+        "nama",
+        "jabatan",
+        "golongan",
+        "tarifPphPercent",
+        "honorBulanan",
+        "aktif",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -358,6 +407,10 @@
     "/workspaces/{workspaceId}/honorRecipients/{honorId}": {
       "schema": { "$ref": "#/entities/HonorRecipient" },
       "description": "Subcollection of monthly honorarium recipient entries belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/honorStaff/{staffId}": {
+      "schema": { "$ref": "#/entities/HonorStaffMember" },
+      "description": "Subcollection of master honorarium teachers, BOS management team, and extracurricular coaches belonging to a workspace."
     }
   }
 }

@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileText, Printer, Search } from 'lucide-react';
+import { Download, FileText, Printer, Search, Users } from 'lucide-react';
 import {
   BkuTransaction,
+  BudgetItem,
+  ExpandedKwitansiTransaction,
+  HonorRecipient,
+  KwitansiHonorMode,
   SchoolProfile,
   TriwulanFilter,
 } from '../types/lpj';
@@ -13,35 +17,57 @@ import {
   isKwitansiLunasBayar,
   terbilangRupiah,
 } from '../utils/formatters';
+import { buildKwitansiVouchers } from '../utils/kwitansiBuilder';
 
 interface KwitansiModuleProps {
   school: SchoolProfile;
+  budgetItems: BudgetItem[];
   transactions: BkuTransaction[];
+  honorRecipients: HonorRecipient[];
   selectedTxId: string | null;
   twFilter: TriwulanFilter;
+  honorReceiptMode: KwitansiHonorMode;
   onChangeTwFilter: (tw: TriwulanFilter) => void;
+  onChangeHonorReceiptMode: (mode: KwitansiHonorMode) => void;
   onSelectTx: (id: string) => void;
   onSaveTransaction: (tx: BkuTransaction) => void;
-  onExportSingleKwitansiPdf: (tx: BkuTransaction) => void;
-  onExportBatchKwitansiPdf: (list: BkuTransaction[], label: string) => void;
+  onSaveHonorRecipient: (recipient: HonorRecipient) => void;
+  onExportSingleKwitansiPdf: (tx: ExpandedKwitansiTransaction) => void;
+  onExportBatchKwitansiPdf: (
+    list: ExpandedKwitansiTransaction[],
+    label: string
+  ) => void;
 }
 
 export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
   school,
+  budgetItems,
   transactions,
+  honorRecipients,
   selectedTxId,
   twFilter,
+  honorReceiptMode,
   onChangeTwFilter,
+  onChangeHonorReceiptMode,
   onSelectTx,
   onSaveTransaction,
+  onSaveHonorRecipient,
   onExportSingleKwitansiPdf,
   onExportBatchKwitansiPdf,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
+  const allExpandedVouchers = useMemo(() => {
+    return buildKwitansiVouchers(
+      transactions,
+      budgetItems,
+      honorRecipients,
+      honorReceiptMode
+    );
+  }, [transactions, budgetItems, honorRecipients, honorReceiptMode]);
+
   const expenseVouchers = useMemo(() => {
-    return transactions
-      .filter((t) => t.jenis === 'pengeluaran')
+    return allExpandedVouchers
       .filter((t) => twFilter === 'all' || t.triwulan === twFilter)
       .filter((t) => {
         if (!searchQuery.trim()) return true;
@@ -49,30 +75,53 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
         return (
           t.noBukti.toLowerCase().includes(q) ||
           t.uraian.toLowerCase().includes(q) ||
-          t.penerima.toLowerCase().includes(q)
+          t.penerima.toLowerCase().includes(q) ||
+          (t.jabatanPenerima || '').toLowerCase().includes(q)
         );
-      })
-      .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  }, [transactions, twFilter, searchQuery]);
+      });
+  }, [allExpandedVouchers, twFilter, searchQuery]);
 
   const activeVoucher = useMemo(() => {
     if (selectedTxId) {
-      const found = expenseVouchers.find((v) => v.id === selectedTxId);
-      if (found) return found;
+      const exact = expenseVouchers.find((v) => v.id === selectedTxId);
+      if (exact) return exact;
+      const bySource = expenseVouchers.find(
+        (v) =>
+          v.sourceTxId === selectedTxId ||
+          selectedTxId.startsWith(`${v.id}__hon__`)
+      );
+      if (bySource) return bySource;
     }
     return expenseVouchers[0] || null;
   }, [expenseVouchers, selectedTxId]);
 
-  const handleFieldChange = <K extends keyof BkuTransaction>(
+  const parentTx = useMemo(() => {
+    if (!activeVoucher) return null;
+    const parentId = activeVoucher.sourceTxId || activeVoucher.id;
+    return transactions.find((t) => t.id === parentId) || null;
+  }, [activeVoucher, transactions]);
+
+  const linkedHonor = useMemo(() => {
+    if (!activeVoucher?.sourceHonorId) return null;
+    return (
+      honorRecipients.find((h) => h.id === activeVoucher.sourceHonorId) || null
+    );
+  }, [activeVoucher, honorRecipients]);
+
+  const handleParentFieldChange = <K extends keyof BkuTransaction>(
     key: K,
     val: BkuTransaction[K]
   ) => {
-    if (!activeVoucher) return;
+    if (!parentTx) return;
     onSaveTransaction({
-      ...activeVoucher,
+      ...parentTx,
       [key]: val,
     });
   };
+
+  const honorSplitCount = useMemo(() => {
+    return expenseVouchers.filter((v) => v.isPerGuruSplit).length;
+  }, [expenseVouchers]);
 
   return (
     <div className="space-y-6">
@@ -82,7 +131,7 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
             Kwitansi Pembayaran Dana BOS
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            Setiap pengeluaran pada Buku Kas Umum menghasilkan lembar Kwitansi resmi otomatis lengkap dengan konversi kalimat Terbilang Rupiah.
+            Pilih penerbitan kwitansi honor secara kolektif per bulan atau dipecah 1 kwitansi untuk masing-masing guru, pengelola, dan pembina ekstrakurikuler.
           </p>
         </div>
 
@@ -115,8 +164,50 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
         </div>
       </div>
 
+      {/* Mode Kwitansi Honor Selector */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <Users className="w-4 h-4 text-blue-900 mt-0.5 shrink-0" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-900">
+              Mode Kwitansi Honorarium (Guru, Pengelola &amp; Ekstrakurikuler)
+            </div>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              {honorReceiptMode === 'kolektif'
+                ? 'Mode Kolektif: 1 kwitansi per bulan mewakili seluruh penerima honor sesuai baris BKU (lampiran daftar tanda tangan di menu Daftar Honor).'
+                : `Mode Per Guru / Penerima: setiap penerima honor mendapatkan 1 lembar kwitansi tersendiri lengkap dengan nominal masing-masing (${honorSplitCount} kwitansi honor pada filter ini).`}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start lg:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => onChangeHonorReceiptMode('kolektif')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              honorReceiptMode === 'kolektif'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            1 Kwitansi / Bulan (Kolektif)
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeHonorReceiptMode('per_guru')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              honorReceiptMode === 'per_guru'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            1 Guru 1 Kwitansi
+          </button>
+        </div>
+      </section>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start overflow-x-auto max-w-full">
           {(['all', 1, 2, 3, 4] as TriwulanFilter[]).map((tw) => (
             <button
               key={String(tw)}
@@ -139,7 +230,7 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari no. bukti atau uraian kwitansi..."
+            placeholder="Cari no. bukti, nama guru, atau uraian..."
             className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
           />
         </div>
@@ -149,7 +240,7 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800">
-              Daftar Bukti Pengeluaran ({expenseVouchers.length})
+              Daftar Kwitansi ({expenseVouchers.length})
             </span>
             <span className="text-[11px] font-mono tabular-nums text-slate-500">
               {formatRupiah(expenseVouchers.reduce((s, v) => s + v.nominal, 0))}
@@ -208,7 +299,7 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
         </div>
 
         <div className="lg:col-span-8 space-y-5">
-          {!activeVoucher ? (
+          {!activeVoucher || !parentTx ? (
             <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-xs text-slate-500">
               Pilih salah satu bukti pengeluaran di sebelah kiri untuk menampilkan dan menyunting Kwitansi.
             </div>
@@ -342,7 +433,9 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <FileText className="w-4 h-4 text-blue-900" />
-                    Sesuaikan Detail Kwitansi & Pajak (Tersimpan Otomatis ke BKU)
+                    {linkedHonor
+                      ? 'Sesuaikan Detail Kwitansi Per Penerima (Tersimpan ke BKU & Daftar Honor)'
+                      : 'Sesuaikan Detail Kwitansi & Pajak (Tersimpan Otomatis ke BKU)'}
                   </h3>
                   <span className="text-[11px] text-slate-500">
                     Dana TW {activeVoucher.triwulan} masuk:{' '}
@@ -354,15 +447,23 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                   </span>
                 </div>
 
+                {linkedHonor && (
+                  <div className="bg-blue-50/70 border border-blue-200 rounded-lg px-3.5 py-2 text-[11px] text-blue-950">
+                    Kwitansi ini merupakan pecahan ke-{activeVoucher.splitIndex} dari{' '}
+                    {activeVoucher.splitCount} penerima pada bukti induk{' '}
+                    <span className="font-mono font-semibold">{parentTx.noBukti}</span>. Perubahan tanggal, bulan rapel, atau status Lunas Bayar berlaku untuk transaksi induk BKU; perubahan nama/nominal memperbarui data penerima honor terkait.
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nomor Bukti Kwitansi
+                      {linkedHonor ? 'No. Bukti Induk (BKU)' : 'Nomor Bukti Kwitansi'}
                     </label>
                     <input
                       type="text"
-                      value={activeVoucher.noBukti}
-                      onChange={(e) => handleFieldChange('noBukti', e.target.value)}
+                      value={parentTx.noBukti}
+                      onChange={(e) => handleParentFieldChange('noBukti', e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -372,22 +473,35 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </label>
                     <input
                       type="date"
-                      value={activeVoucher.tanggal}
-                      onChange={(e) => handleFieldChange('tanggal', e.target.value)}
+                      value={parentTx.tanggal}
+                      onChange={(e) => handleParentFieldChange('tanggal', e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nominal Kwitansi (Rp)
+                      {linkedHonor ? 'Nominal Honor Penerima (Rp)' : 'Nominal Kwitansi (Rp)'}
                     </label>
                     <input
                       type="number"
                       min={0}
-                      value={activeVoucher.nominal}
-                      onChange={(e) =>
-                        handleFieldChange('nominal', Number(e.target.value) || 0)
-                      }
+                      value={linkedHonor ? linkedHonor.jumlahBruto : parentTx.nominal}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (linkedHonor) {
+                          onSaveHonorRecipient({
+                            ...linkedHonor,
+                            jumlahBruto: val,
+                            satuanNominal:
+                              linkedHonor.jumlahVolume <= 1
+                                ? val
+                                : linkedHonor.satuanNominal,
+                            jumlahNetto: Math.max(0, val - linkedHonor.pphNominal),
+                          });
+                        } else {
+                          handleParentFieldChange('nominal', val);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs font-mono font-semibold tabular-nums border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -400,17 +514,17 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </label>
                     <input
                       type="month"
-                      value={activeVoucher.bulanKewajiban || activeVoucher.tanggal.slice(0, 7)}
+                      value={parentTx.bulanKewajiban || parentTx.tanggal.slice(0, 7)}
                       onChange={(e) => {
                         const ym = e.target.value;
                         const disbDate = getDisbursementDateForTw(
-                          activeVoucher.triwulan,
+                          parentTx.triwulan,
                           school,
                           transactions
                         );
                         const disbYm = disbDate.slice(0, 7);
                         onSaveTransaction({
-                          ...activeVoucher,
+                          ...parentTx,
                           bulanKewajiban: ym,
                           isRapel: Boolean(ym && disbYm && ym < disbYm),
                         });
@@ -423,9 +537,9 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                       Keterangan &ldquo;Lunas Bayar&rdquo; pada Kwitansi
                     </label>
                     <select
-                      value={activeVoucher.statusLunasBayar || 'auto'}
+                      value={parentTx.statusLunasBayar || 'auto'}
                       onChange={(e) =>
-                        handleFieldChange(
+                        handleParentFieldChange(
                           'statusLunasBayar',
                           e.target.value as 'auto' | 'lunas_bayar' | 'tanpa_lunas_bayar'
                         )
@@ -452,8 +566,17 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={activeVoucher.penerima}
-                      onChange={(e) => handleFieldChange('penerima', e.target.value)}
+                      value={linkedHonor ? linkedHonor.nama : parentTx.penerima}
+                      onChange={(e) => {
+                        if (linkedHonor) {
+                          onSaveHonorRecipient({
+                            ...linkedHonor,
+                            nama: e.target.value,
+                          });
+                        } else {
+                          handleParentFieldChange('penerima', e.target.value);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -463,8 +586,17 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={activeVoucher.jabatanPenerima}
-                      onChange={(e) => handleFieldChange('jabatanPenerima', e.target.value)}
+                      value={linkedHonor ? linkedHonor.jabatan : parentTx.jabatanPenerima}
+                      onChange={(e) => {
+                        if (linkedHonor) {
+                          onSaveHonorRecipient({
+                            ...linkedHonor,
+                            jabatan: e.target.value,
+                          });
+                        } else {
+                          handleParentFieldChange('jabatanPenerima', e.target.value);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -473,12 +605,27 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Uraian Rincian Untuk Pembayaran
+                      {linkedHonor
+                        ? 'Rincian Volume / Periode Penerima'
+                        : 'Uraian Rincian Untuk Pembayaran'}
                     </label>
                     <input
                       type="text"
-                      value={activeVoucher.rincianKwitansi}
-                      onChange={(e) => handleFieldChange('rincianKwitansi', e.target.value)}
+                      value={
+                        linkedHonor
+                          ? linkedHonor.rincianVolume
+                          : parentTx.rincianKwitansi
+                      }
+                      onChange={(e) => {
+                        if (linkedHonor) {
+                          onSaveHonorRecipient({
+                            ...linkedHonor,
+                            rincianVolume: e.target.value,
+                          });
+                        } else {
+                          handleParentFieldChange('rincianKwitansi', e.target.value);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -489,10 +636,19 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     <input
                       type="number"
                       min={0}
-                      value={activeVoucher.pph21}
-                      onChange={(e) =>
-                        handleFieldChange('pph21', Number(e.target.value) || 0)
-                      }
+                      value={linkedHonor ? linkedHonor.pphNominal : parentTx.pph21}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (linkedHonor) {
+                          onSaveHonorRecipient({
+                            ...linkedHonor,
+                            pphNominal: val,
+                            jumlahNetto: Math.max(0, linkedHonor.jumlahBruto - val),
+                          });
+                        } else {
+                          handleParentFieldChange('pph21', val);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -503,11 +659,12 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     <input
                       type="number"
                       min={0}
-                      value={activeVoucher.ppn}
+                      disabled={Boolean(linkedHonor)}
+                      value={linkedHonor ? 0 : parentTx.ppn}
                       onChange={(e) =>
-                        handleFieldChange('ppn', Number(e.target.value) || 0)
+                        handleParentFieldChange('ppn', Number(e.target.value) || 0)
                       }
-                      className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-lg"
+                      className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
                 </div>

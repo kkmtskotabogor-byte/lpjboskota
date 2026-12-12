@@ -12,6 +12,7 @@ import {
   BkuTransaction,
   BudgetItem,
   HonorRecipient,
+  KwitansiHonorMode,
   LpjModuleKey,
   SchoolProfile,
   TriwulanFilter,
@@ -26,6 +27,7 @@ interface RingkasanDashboardProps {
   honorRecipients: HonorRecipient[];
   validationIssues: ValidationIssue[];
   twFilter: TriwulanFilter;
+  honorReceiptMode?: KwitansiHonorMode;
   onChangeTwFilter: (tw: TriwulanFilter) => void;
   onNavigate: (module: LpjModuleKey) => void;
   onExportBundlePdf: () => void;
@@ -45,6 +47,7 @@ export const RingkasanDashboard: React.FC<RingkasanDashboardProps> = ({
   honorRecipients,
   validationIssues,
   twFilter,
+  honorReceiptMode = 'kolektif',
   onChangeTwFilter,
   onNavigate,
   onExportBundlePdf,
@@ -478,7 +481,11 @@ export const RingkasanDashboard: React.FC<RingkasanDashboardProps> = ({
           >
             <div className="min-w-0">
               <div className="text-xs font-semibold text-slate-900 truncate">Bundel Kwitansi BOS</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">2 kwitansi per lembar A4</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {honorReceiptMode === 'per_guru'
+                  ? '2/lbr · Honor 1 Guru 1 Kwitansi'
+                  : '2/lbr · Honor Kolektif/Bulan'}
+              </div>
             </div>
             <FileText className="w-4 h-4 text-slate-500 shrink-0" />
           </button>

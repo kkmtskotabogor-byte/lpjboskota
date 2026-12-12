@@ -1,4 +1,12 @@
-import { BkuTransaction, BudgetItem, HonorRecipient, SchoolProfile, Triwulan } from '../types/lpj';
+import {
+  BkuTransaction,
+  BudgetItem,
+  HonorRecipient,
+  HonorStaffKategori,
+  HonorStaffMember,
+  SchoolProfile,
+  Triwulan,
+} from '../types/lpj';
 import { addDaysIso, BULAN_INDO, formatTanggalIndo } from '../utils/formatters';
 
 export const INITIAL_SCHOOL_PROFILE: SchoolProfile = {
@@ -243,33 +251,301 @@ export const INITIAL_BUDGET_ITEMS: BudgetItem[] = [
   },
 ];
 
-const GURU_HONOR_NAMES = [
-  { nama: 'Dra. Hj. Siti Aminah', jabatan: 'Guru Matematika', golongan: 'Non-ASN' },
-  { nama: 'Muhammad Ridwan, S.Pd.', jabatan: 'Guru Bahasa Indonesia', golongan: 'Non-ASN' },
-  { nama: 'Nurul Hidayah, S.Pd.I.', jabatan: 'Guru PAI / Fiqih', golongan: 'Non-ASN' },
-  { nama: 'Dedi Kurniawan, S.Pd.', jabatan: 'Guru Bahasa Inggris', golongan: 'Non-ASN' },
-  { nama: 'Rina Marlina, S.Si.', jabatan: 'Guru IPA Terpadu', golongan: 'Non-ASN' },
-  { nama: 'Agus Salim, S.Pd.', jabatan: 'Guru IPS Terpadu', golongan: 'Non-ASN' },
-  { nama: 'Fitriani Zahra, S.Pd.', jabatan: 'Guru PKn', golongan: 'Non-ASN' },
-  { nama: 'Hendra Gunawan, S.Kom.', jabatan: 'Guru Informatika', golongan: 'Non-ASN' },
-  { nama: 'Lukman Hakim, S.Ag.', jabatan: 'Guru Bahasa Arab', golongan: 'Non-ASN' },
+export const INITIAL_HONOR_STAFF: HonorStaffMember[] = [
+  // Guru (9 orang @ Rp 150.000/bulan)
+  {
+    id: 'staff-guru-1',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Dra. Hj. Siti Aminah',
+    jabatan: 'Guru Matematika',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-2',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Muhammad Ridwan, S.Pd.',
+    jabatan: 'Guru Bahasa Indonesia',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-3',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Nurul Hidayah, S.Pd.I.',
+    jabatan: 'Guru PAI / Fiqih',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-4',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Dedi Kurniawan, S.Pd.',
+    jabatan: 'Guru Bahasa Inggris',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-5',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Rina Marlina, S.Si.',
+    jabatan: 'Guru IPA Terpadu',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-6',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Agus Salim, S.Pd.',
+    jabatan: 'Guru IPS Terpadu',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-7',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Fitriani Zahra, S.Pd.',
+    jabatan: 'Guru PKn',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-8',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Hendra Gunawan, S.Kom.',
+    jabatan: 'Guru Informatika',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-guru-9',
+    kategori: 'guru',
+    budgetItemId: 'item-honor-guru',
+    nama: 'Lukman Hakim, S.Ag.',
+    jabatan: 'Guru Bahasa Arab',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 150_000,
+    aktif: true,
+  },
+
+  // Tim Pengelola BOS (3 orang = Rp 550.000/bulan)
+  {
+    id: 'staff-pengelola-1',
+    kategori: 'pengelola',
+    budgetItemId: 'item-honor-pengelola',
+    nama: 'Drs. H. Ahmad Fauzi, M.Pd.',
+    jabatan: 'Penanggung Jawab Hibah BOS',
+    golongan: 'Tim BOS',
+    tarifPphPercent: 0,
+    honorBulanan: 225_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-pengelola-2',
+    kategori: 'pengelola',
+    budgetItemId: 'item-honor-pengelola',
+    nama: 'Siti Nurhaliza, S.E.',
+    jabatan: 'Bendahara Hibah BOS Kota',
+    golongan: 'Tim BOS',
+    tarifPphPercent: 0,
+    honorBulanan: 200_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-pengelola-3',
+    kategori: 'pengelola',
+    budgetItemId: 'item-honor-pengelola',
+    nama: 'Rizky Pratama, A.Md.',
+    jabatan: 'Operator Data & Pelaporan BOS',
+    golongan: 'Tim BOS',
+    tarifPphPercent: 0,
+    honorBulanan: 125_000,
+    aktif: true,
+  },
+
+  // Pembina / Pelatih Ekstrakurikuler
+  {
+    id: 'staff-ekskul-pramuka',
+    kategori: 'ekstrakurikuler',
+    budgetItemId: 'item-transport-pramuka',
+    nama: 'Andi Saputra, S.Pd.',
+    jabatan: 'Pembina Ekstrakurikuler Pramuka',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 200_000,
+    aktif: true,
+  },
+  {
+    id: 'staff-ekskul-futsal',
+    kategori: 'ekstrakurikuler',
+    budgetItemId: 'item-transport-futsal',
+    nama: 'Bayu Pamungkas, S.Or.',
+    jabatan: 'Pelatih Ekstrakurikuler Futsal',
+    golongan: 'Non-ASN',
+    tarifPphPercent: 0,
+    honorBulanan: 200_000,
+    aktif: true,
+  },
 ];
 
-const PENGELOLA_BOS_TEAM = [
-  { nama: 'Drs. H. Ahmad Fauzi, M.Pd.', jabatan: 'Penanggung Jawab Hibah BOS', satuan: 225_000 },
-  { nama: 'Siti Nurhaliza, S.E.', jabatan: 'Bendahara Hibah BOS Kota', satuan: 200_000 },
-  { nama: 'Rizky Pratama, A.Md.', jabatan: 'Operator Data & Pelaporan BOS', satuan: 125_000 },
-];
-
-function isHonorCategory(item: BudgetItem): boolean {
+export function isHonorCategory(item: BudgetItem): boolean {
   const cat = item.categoryName.toLowerCase();
   const ur = item.uraian.toLowerCase();
   return (
     cat.includes('honor') ||
     ur.includes('honor') ||
     ur.includes('transport ekstrakulikuler') ||
-    ur.includes('transport ekstrakurikuler')
+    ur.includes('transport ekstrakurikuler') ||
+    ur.includes('ekstrakulikuler') ||
+    ur.includes('ekstrakurikuler')
   );
+}
+
+export function inferStaffKategoriFromBudgetItem(item: BudgetItem): HonorStaffKategori {
+  const ur = item.uraian.toLowerCase();
+  if (ur.includes('pengelola') || ur.includes('tim bos') || ur.includes('operator')) {
+    return 'pengelola';
+  }
+  if (
+    ur.includes('ekstrakulikuler') ||
+    ur.includes('ekstrakurikuler') ||
+    ur.includes('pramuka') ||
+    ur.includes('futsal') ||
+    ur.includes('paskibra') ||
+    ur.includes('marawis') ||
+    ur.includes('pmr')
+  ) {
+    return 'ekstrakurikuler';
+  }
+  return 'guru';
+}
+
+export function resolveStaffForBudgetItem(
+  item: BudgetItem,
+  staffList: HonorStaffMember[]
+): HonorStaffMember[] {
+  const active = staffList.filter((s) => s.aktif);
+  const directMatches = active.filter((s) => s.budgetItemId && s.budgetItemId === item.id);
+  if (directMatches.length > 0) return directMatches;
+
+  const ur = item.uraian.toLowerCase();
+  if (ur.includes('pengelola')) {
+    return active.filter((s) => s.kategori === 'pengelola');
+  }
+
+  if (
+    ur.includes('ekstrakulikuler') ||
+    ur.includes('ekstrakurikuler') ||
+    ur.includes('pramuka') ||
+    ur.includes('futsal')
+  ) {
+    const ekskulAll = active.filter((s) => s.kategori === 'ekstrakurikuler');
+    if (ur.includes('pramuka')) {
+      const pramuka = ekskulAll.filter((s) =>
+        `${s.jabatan} ${s.nama}`.toLowerCase().includes('pramuka')
+      );
+      if (pramuka.length > 0) return pramuka;
+    }
+    if (ur.includes('futsal')) {
+      const futsal = ekskulAll.filter((s) =>
+        `${s.jabatan} ${s.nama}`.toLowerCase().includes('futsal')
+      );
+      if (futsal.length > 0) return futsal;
+    }
+    const unlinked = ekskulAll.filter((s) => !s.budgetItemId);
+    return unlinked.length > 0 ? unlinked : [];
+  }
+
+  if (ur.includes('honor guru') || ur.includes('koreksi') || ur.includes('pembuatan soal')) {
+    const gurus = active.filter((s) => s.kategori === 'guru');
+    if (gurus.length > 0) return gurus;
+  }
+
+  return active.filter((s) => !s.budgetItemId && s.kategori === inferStaffKategoriFromBudgetItem(item));
+}
+
+function distributeByWeights(totalAmount: number, weights: number[]): number[] {
+  if (weights.length === 0) return [];
+  if (weights.length === 1) return [totalAmount];
+
+  const sumWeights = weights.reduce((s, w) => s + Math.max(0, w), 0);
+  if (sumWeights === totalAmount && weights.every((w) => w >= 0)) {
+    return weights.map((w) => Math.round(w));
+  }
+
+  if (sumWeights <= 0) {
+    const base = Math.floor(totalAmount / weights.length);
+    const rem = totalAmount - base * weights.length;
+    return weights.map((_, idx) => (idx === weights.length - 1 ? base + rem : base));
+  }
+
+  let allocated = 0;
+  return weights.map((w, idx) => {
+    if (idx === weights.length - 1) {
+      return Math.max(0, totalAmount - allocated);
+    }
+    const portion = Math.floor((Math.max(0, w) / sumWeights) * totalAmount);
+    allocated += portion;
+    return portion;
+  });
+}
+
+function buildHonorRecipientRow(params: {
+  id: string;
+  budgetItemId: string;
+  triwulan: Triwulan;
+  bulan: string;
+  nama: string;
+  jabatan: string;
+  golongan: string;
+  rincianVolume: string;
+  satuanNominal: number;
+  jumlahVolume: number;
+  jumlahBruto: number;
+  tarifPphPercent: number;
+}): HonorRecipient {
+  const pphNominal = Math.round((params.jumlahBruto * params.tarifPphPercent) / 100);
+  return {
+    id: params.id,
+    budgetItemId: params.budgetItemId,
+    triwulan: params.triwulan,
+    bulan: params.bulan,
+    nama: params.nama,
+    jabatan: params.jabatan,
+    golongan: params.golongan,
+    rincianVolume: params.rincianVolume,
+    satuanNominal: params.satuanNominal,
+    jumlahVolume: params.jumlahVolume,
+    jumlahBruto: params.jumlahBruto,
+    tarifPphPercent: params.tarifPphPercent,
+    pphNominal,
+    jumlahNetto: params.jumlahBruto - pphNominal,
+  };
 }
 
 function isMonthlyRoutineItem(item: BudgetItem): boolean {
@@ -290,19 +566,48 @@ function getDaysInMonth(year: number, month1Based: number): number {
   return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
 }
 
-function defaultRecipientForItem(item: BudgetItem): { penerima: string; jabatan: string } {
+function defaultRecipientForItem(
+  item: BudgetItem,
+  staffList: HonorStaffMember[] = INITIAL_HONOR_STAFF
+): { penerima: string; jabatan: string } {
   const ur = item.uraian.toLowerCase();
+  const matched = resolveStaffForBudgetItem(item, staffList);
+
   if (ur.includes('honor guru')) {
-    return { penerima: 'Guru Honorer (9 Orang Terlampir)', jabatan: 'Koordinator Pendidik' };
+    const cnt = matched.length || 9;
+    return {
+      penerima: cnt === 1 ? matched[0].nama : `Guru Honorer (${cnt} Orang Terlampir)`,
+      jabatan: cnt === 1 ? matched[0].jabatan : 'Koordinator Pendidik',
+    };
   }
   if (ur.includes('pengelola')) {
-    return { penerima: 'Tim Pengelola Hibah BOS Kota (Terlampir)', jabatan: 'Bendahara Pengelola' };
+    if (matched.length === 1) {
+      return { penerima: matched[0].nama, jabatan: matched[0].jabatan };
+    }
+    const cnt = matched.length || 3;
+    return {
+      penerima: `Tim Pengelola Hibah BOS Kota (${cnt} Orang Terlampir)`,
+      jabatan: 'Bendahara Pengelola',
+    };
   }
-  if (ur.includes('pramuka')) {
-    return { penerima: 'Andi Saputra, S.Pd.', jabatan: 'Pembina Ekstrakurikuler Pramuka' };
-  }
-  if (ur.includes('futsal')) {
-    return { penerima: 'Bayu Pamungkas, S.Or.', jabatan: 'Pelatih Ekstrakurikuler Futsal' };
+  if (
+    ur.includes('pramuka') ||
+    ur.includes('futsal') ||
+    ur.includes('ekstrakulikuler') ||
+    ur.includes('ekstrakurikuler')
+  ) {
+    if (matched.length === 1) {
+      return {
+        penerima: matched[0].nama,
+        jabatan: matched[0].jabatan || 'Pembina Ekstrakurikuler',
+      };
+    }
+    if (matched.length > 1) {
+      return {
+        penerima: `${matched[0].nama} (${matched.length} Pembina Terlampir)`,
+        jabatan: 'Koordinator Ekstrakurikuler',
+      };
+    }
   }
   if (ur.includes('koreksi')) {
     return { penerima: 'Panitia & Korektor Ujian (17 Mapel Terlampir)', jabatan: 'Ketua Panitia Evaluasi' };
@@ -325,13 +630,190 @@ function defaultRecipientForItem(item: BudgetItem): { penerima: string; jabatan:
   if (ur.includes('meja')) {
     return { penerima: 'UD Karya Jati Mebelindo Bogor', jabatan: 'Penyedia Sarana Meubelair' };
   }
+  if (matched.length === 1) {
+    return { penerima: matched[0].nama, jabatan: matched[0].jabatan };
+  }
   return { penerima: 'Rekanan / Penerima Manfaat BOS', jabatan: 'Pelaksana Kegiatan' };
+}
+
+function buildHonorRecipientsForItemMonth(params: {
+  item: BudgetItem;
+  tw: Triwulan;
+  ym: string;
+  mmStr: string;
+  volLabel: string;
+  targetAmount: number;
+  staffList: HonorStaffMember[];
+  fallbackRec: { penerima: string; jabatan: string };
+  nominalMode?: 'proportional' | 'nominal_master';
+}): HonorRecipient[] {
+  const {
+    item,
+    tw,
+    ym,
+    mmStr,
+    volLabel,
+    targetAmount,
+    staffList,
+    fallbackRec,
+    nominalMode = 'proportional',
+  } = params;
+  const matched = resolveStaffForBudgetItem(item, staffList);
+
+  if (matched.length === 0) {
+    return [
+      buildHonorRecipientRow({
+        id: `hon-${item.id}-tw${tw}-m${mmStr}-1`,
+        budgetItemId: item.id,
+        triwulan: tw,
+        bulan: ym,
+        nama: fallbackRec.penerima,
+        jabatan: fallbackRec.jabatan,
+        golongan: 'Non-ASN',
+        rincianVolume: volLabel,
+        satuanNominal: targetAmount,
+        jumlahVolume: 1,
+        jumlahBruto: targetAmount,
+        tarifPphPercent: 0,
+      }),
+    ];
+  }
+
+  const amounts =
+    nominalMode === 'nominal_master' && matched.some((s) => s.honorBulanan > 0)
+      ? matched.map((s) => s.honorBulanan)
+      : distributeByWeights(
+          targetAmount,
+          matched.map((s) => s.honorBulanan)
+        );
+
+  return matched.map((st, idx) => {
+    const bruto = amounts[idx] ?? 0;
+    return buildHonorRecipientRow({
+      id: `hon-${item.id}-tw${tw}-m${mmStr}-${idx + 1}`,
+      budgetItemId: item.id,
+      triwulan: tw,
+      bulan: ym,
+      nama: st.nama,
+      jabatan: st.jabatan,
+      golongan: st.golongan || (st.kategori === 'pengelola' ? 'Tim BOS' : 'Non-ASN'),
+      rincianVolume: volLabel,
+      satuanNominal: bruto,
+      jumlahVolume: 1,
+      jumlahBruto: bruto,
+      tarifPphPercent: st.tarifPphPercent || 0,
+    });
+  });
+}
+
+function buildHonorRecipientsForNonMonthlyItem(params: {
+  item: BudgetItem;
+  tw: Triwulan;
+  itemEventMonth: string;
+  bulanLabel: string;
+  amount: number;
+  staffList: HonorStaffMember[];
+  fallbackRec: { penerima: string; jabatan: string };
+}): HonorRecipient[] {
+  const { item, tw, itemEventMonth, bulanLabel, amount, staffList, fallbackRec } = params;
+  const ur = item.uraian.toLowerCase();
+  const matched = resolveStaffForBudgetItem(item, staffList);
+
+  if (ur.includes('koreksi') && matched.length > 0 && amount === 7_038_000) {
+    const totalLjk = 7_038;
+    const totalMapel = 17;
+    const weights = matched.map((_, idx) => (idx < matched.length - 1 ? 2 : 1));
+    const ljkPerGuru = distributeByWeights(totalLjk, weights);
+    return matched.map((guru, idx) => {
+      const ljkCount = ljkPerGuru[idx] ?? 0;
+      const mapelApprox = Math.max(1, Math.round((ljkCount / totalLjk) * totalMapel));
+      const bruto = ljkCount * 1_000;
+      return buildHonorRecipientRow({
+        id: `hon-${item.id}-tw${tw}-${idx + 1}`,
+        budgetItemId: item.id,
+        triwulan: tw,
+        bulan: itemEventMonth,
+        nama: guru.nama,
+        jabatan: `${guru.jabatan} (${mapelApprox} Mapel)`,
+        golongan: guru.golongan || 'Non-ASN',
+        rincianVolume: `${ljkCount} LJK`,
+        satuanNominal: 1_000,
+        jumlahVolume: ljkCount,
+        jumlahBruto: bruto,
+        tarifPphPercent: guru.tarifPphPercent || 0,
+      });
+    });
+  }
+
+  if (ur.includes('pembuatan soal') && matched.length > 0 && amount === 2_550_000) {
+    const totalNaskah = 51;
+    const weights = matched.map((_, idx) => (idx < matched.length - 1 ? 2 : 1));
+    const naskahPerGuru = distributeByWeights(totalNaskah, weights);
+    return matched.map((guru, idx) => {
+      const naskahCount = naskahPerGuru[idx] ?? 0;
+      const bruto = naskahCount * 50_000;
+      return buildHonorRecipientRow({
+        id: `hon-${item.id}-tw${tw}-${idx + 1}`,
+        budgetItemId: item.id,
+        triwulan: tw,
+        bulan: itemEventMonth,
+        nama: guru.nama,
+        jabatan: `Penyusun Soal (${guru.jabatan})`,
+        golongan: guru.golongan || 'Non-ASN',
+        rincianVolume: `${naskahCount} Naskah Soal`,
+        satuanNominal: 50_000,
+        jumlahVolume: naskahCount,
+        jumlahBruto: bruto,
+        tarifPphPercent: guru.tarifPphPercent || 0,
+      });
+    });
+  }
+
+  if (matched.length > 0) {
+    const weights = matched.map((s) => s.honorBulanan || 1);
+    const shares = distributeByWeights(amount, weights);
+    return matched.map((st, idx) => {
+      const share = shares[idx] ?? 0;
+      return buildHonorRecipientRow({
+        id: `hon-${item.id}-tw${tw}-${idx + 1}`,
+        budgetItemId: item.id,
+        triwulan: tw,
+        bulan: itemEventMonth,
+        nama: st.nama,
+        jabatan: st.jabatan,
+        golongan: st.golongan || 'Non-ASN',
+        rincianVolume: `1 Paket (${bulanLabel})`,
+        satuanNominal: share,
+        jumlahVolume: 1,
+        jumlahBruto: share,
+        tarifPphPercent: st.tarifPphPercent || 0,
+      });
+    });
+  }
+
+  return [
+    buildHonorRecipientRow({
+      id: `hon-${item.id}-tw${tw}-1`,
+      budgetItemId: item.id,
+      triwulan: tw,
+      bulan: itemEventMonth,
+      nama: fallbackRec.penerima,
+      jabatan: fallbackRec.jabatan,
+      golongan: 'Non-ASN',
+      rincianVolume: `1 Paket (${bulanLabel})`,
+      satuanNominal: amount,
+      jumlahVolume: 1,
+      jumlahBruto: amount,
+      tarifPphPercent: 0,
+    }),
+  ];
 }
 
 export function generateBkuAndHonorFromBudget(
   items: BudgetItem[],
   tahunAnggaran = '2026',
-  disbursementDates?: Partial<Record<Triwulan, string>>
+  disbursementDates?: Partial<Record<Triwulan, string>>,
+  staffList: HonorStaffMember[] = INITIAL_HONOR_STAFF
 ): { transactions: BkuTransaction[]; honorRecipients: HonorRecipient[] } {
   const transactions: BkuTransaction[] = [];
   const honorRecipients: HonorRecipient[] = [];
@@ -404,7 +886,7 @@ export function generateBkuAndHonorFromBudget(
       const amount = item[cfg.key] || 0;
       if (amount <= 0) return;
 
-      const rec = defaultRecipientForItem(item);
+      const rec = defaultRecipientForItem(item, staffList);
 
       if (isMonthlyRoutineItem(item)) {
         const baseMonthAmt = Math.floor(amount / 3);
@@ -499,7 +981,6 @@ export function generateBkuAndHonorFromBudget(
       }
 
       if (isHonorCategory(item)) {
-        const ur = item.uraian.toLowerCase();
         if (isMonthlyRoutineItem(item)) {
           const baseMonthAmt = Math.floor(amount / 3);
           const remainder = amount - baseMonthAmt * 3;
@@ -513,193 +994,155 @@ export function generateBkuAndHonorFromBudget(
             const namaBulan = BULAN_INDO[m - 1];
             const volLabel = `1 Bulan (${namaBulan} ${yearPrefix})`;
 
-            if (ur.includes('honor guru')) {
-              const basePerGuru = Math.floor(monthAmt / GURU_HONOR_NAMES.length);
-              const remGuru = monthAmt - basePerGuru * GURU_HONOR_NAMES.length;
-              GURU_HONOR_NAMES.forEach((guru, idx) => {
-                const nominalGuru =
-                  idx === GURU_HONOR_NAMES.length - 1 ? basePerGuru + remGuru : basePerGuru;
-                honorRecipients.push({
-                  id: `hon-${item.id}-tw${tw}-m${mmStr}-${idx + 1}`,
-                  budgetItemId: item.id,
-                  triwulan: tw,
-                  bulan: ym,
-                  nama: guru.nama,
-                  jabatan: guru.jabatan,
-                  golongan: guru.golongan,
-                  rincianVolume: volLabel,
-                  satuanNominal: nominalGuru,
-                  jumlahVolume: 1,
-                  jumlahBruto: nominalGuru,
-                  tarifPphPercent: 0,
-                  pphNominal: 0,
-                  jumlahNetto: nominalGuru,
-                });
-              });
-            } else if (ur.includes('pengelola')) {
-              if (monthAmt === 550_000) {
-                PENGELOLA_BOS_TEAM.forEach((p, idx) => {
-                  honorRecipients.push({
-                    id: `hon-${item.id}-tw${tw}-m${mmStr}-${idx + 1}`,
-                    budgetItemId: item.id,
-                    triwulan: tw,
-                    bulan: ym,
-                    nama: p.nama,
-                    jabatan: p.jabatan,
-                    golongan: 'Tim BOS',
-                    rincianVolume: volLabel,
-                    satuanNominal: p.satuan,
-                    jumlahVolume: 1,
-                    jumlahBruto: p.satuan,
-                    tarifPphPercent: 0,
-                    pphNominal: 0,
-                    jumlahNetto: p.satuan,
-                  });
-                });
-              } else {
-                const baseTeam = Math.floor(monthAmt / PENGELOLA_BOS_TEAM.length);
-                const remTeam = monthAmt - baseTeam * PENGELOLA_BOS_TEAM.length;
-                PENGELOLA_BOS_TEAM.forEach((p, idx) => {
-                  const nom =
-                    idx === PENGELOLA_BOS_TEAM.length - 1 ? baseTeam + remTeam : baseTeam;
-                  honorRecipients.push({
-                    id: `hon-${item.id}-tw${tw}-m${mmStr}-${idx + 1}`,
-                    budgetItemId: item.id,
-                    triwulan: tw,
-                    bulan: ym,
-                    nama: p.nama,
-                    jabatan: p.jabatan,
-                    golongan: 'Tim BOS',
-                    rincianVolume: volLabel,
-                    satuanNominal: nom,
-                    jumlahVolume: 1,
-                    jumlahBruto: nom,
-                    tarifPphPercent: 0,
-                    pphNominal: 0,
-                    jumlahNetto: nom,
-                  });
-                });
-              }
-            } else if (ur.includes('pramuka')) {
-              honorRecipients.push({
-                id: `hon-${item.id}-tw${tw}-m${mmStr}-1`,
-                budgetItemId: item.id,
-                triwulan: tw,
-                bulan: ym,
-                nama: 'Andi Saputra, S.Pd.',
-                jabatan: 'Pembina Ekstrakurikuler Pramuka',
-                golongan: 'Non-ASN',
-                rincianVolume: volLabel,
-                satuanNominal: monthAmt,
-                jumlahVolume: 1,
-                jumlahBruto: monthAmt,
-                tarifPphPercent: 0,
-                pphNominal: 0,
-                jumlahNetto: monthAmt,
-              });
-            } else if (ur.includes('futsal')) {
-              honorRecipients.push({
-                id: `hon-${item.id}-tw${tw}-m${mmStr}-1`,
-                budgetItemId: item.id,
-                triwulan: tw,
-                bulan: ym,
-                nama: 'Bayu Pamungkas, S.Or.',
-                jabatan: 'Pelatih Ekstrakurikuler Futsal',
-                golongan: 'Non-ASN',
-                rincianVolume: volLabel,
-                satuanNominal: monthAmt,
-                jumlahVolume: 1,
-                jumlahBruto: monthAmt,
-                tarifPphPercent: 0,
-                pphNominal: 0,
-                jumlahNetto: monthAmt,
-              });
-            } else {
-              honorRecipients.push({
-                id: `hon-${item.id}-tw${tw}-m${mmStr}-1`,
-                budgetItemId: item.id,
-                triwulan: tw,
-                bulan: ym,
-                nama: rec.penerima,
-                jabatan: rec.jabatan,
-                golongan: 'Non-ASN',
-                rincianVolume: volLabel,
-                satuanNominal: monthAmt,
-                jumlahVolume: 1,
-                jumlahBruto: monthAmt,
-                tarifPphPercent: 0,
-                pphNominal: 0,
-                jumlahNetto: monthAmt,
-              });
-            }
-          });
-        } else if (ur.includes('koreksi') && amount === 7_038_000) {
-          GURU_HONOR_NAMES.forEach((guru, idx) => {
-            const mapelCount = idx < 8 ? 2 : 1;
-            const ljkCount = 414 * mapelCount;
-            const bruto = ljkCount * 1_000;
-            honorRecipients.push({
-              id: `hon-${item.id}-tw${tw}-${idx + 1}`,
-              budgetItemId: item.id,
-              triwulan: tw,
-              bulan: itemEventMonth,
-              nama: guru.nama,
-              jabatan: `${guru.jabatan} (${mapelCount} Mapel)`,
-              golongan: guru.golongan,
-              rincianVolume: `${ljkCount} LJK (${mapelCount} Mapel x 414 Siswa)`,
-              satuanNominal: 1_000,
-              jumlahVolume: ljkCount,
-              jumlahBruto: bruto,
-              tarifPphPercent: 0,
-              pphNominal: 0,
-              jumlahNetto: bruto,
-            });
-          });
-        } else if (ur.includes('pembuatan soal') && amount === 2_550_000) {
-          GURU_HONOR_NAMES.forEach((guru, idx) => {
-            const mapelCount = idx < 8 ? 2 : 1;
-            const naskahCount = mapelCount * 3;
-            const bruto = naskahCount * 50_000;
-            honorRecipients.push({
-              id: `hon-${item.id}-tw${tw}-${idx + 1}`,
-              budgetItemId: item.id,
-              triwulan: tw,
-              bulan: itemEventMonth,
-              nama: guru.nama,
-              jabatan: `Penyusun Soal (${mapelCount} Mapel x 3 Tingkat)`,
-              golongan: guru.golongan,
-              rincianVolume: `${naskahCount} Naskah Soal`,
-              satuanNominal: 50_000,
-              jumlahVolume: naskahCount,
-              jumlahBruto: bruto,
-              tarifPphPercent: 0,
-              pphNominal: 0,
-              jumlahNetto: bruto,
-            });
+            honorRecipients.push(
+              ...buildHonorRecipientsForItemMonth({
+                item,
+                tw,
+                ym,
+                mmStr,
+                volLabel,
+                targetAmount: monthAmt,
+                staffList,
+                fallbackRec: rec,
+                nominalMode: 'proportional',
+              })
+            );
           });
         } else {
-          honorRecipients.push({
-            id: `hon-${item.id}-tw${tw}-1`,
-            budgetItemId: item.id,
-            triwulan: tw,
-            bulan: itemEventMonth,
-            nama: rec.penerima,
-            jabatan: rec.jabatan,
-            golongan: 'Non-ASN',
-            rincianVolume: `1 Paket (${cfg.bulanLabel})`,
-            satuanNominal: amount,
-            jumlahVolume: 1,
-            jumlahBruto: amount,
-            tarifPphPercent: 0,
-            pphNominal: 0,
-            jumlahNetto: amount,
-          });
+          honorRecipients.push(
+            ...buildHonorRecipientsForNonMonthlyItem({
+              item,
+              tw,
+              itemEventMonth,
+              bulanLabel: cfg.bulanLabel,
+              amount,
+              staffList,
+              fallbackRec: rec,
+            })
+          );
         }
       }
     });
   });
 
   return { transactions, honorRecipients };
+}
+
+/**
+ * Menerapkan daftar Master Guru, Pengelola BOS, dan Pembina Ekstrakurikuler ke Daftar Penerima Honorarium
+ * serta memperbarui nama penerima pada Kwitansi/BKU honor terkait tanpa merusak tanggal pencairan atau rapel.
+ */
+export function syncHonorStaffToLpjRecords(params: {
+  budgetItems: BudgetItem[];
+  transactions: BkuTransaction[];
+  school: SchoolProfile;
+  staffList: HonorStaffMember[];
+  nominalMode?: 'proportional' | 'nominal_master';
+}): { transactions: BkuTransaction[]; honorRecipients: HonorRecipient[] } {
+  const {
+    budgetItems,
+    transactions,
+    school,
+    staffList,
+    nominalMode = 'proportional',
+  } = params;
+
+  const year = school.tahunAnggaran || '2026';
+  const twLabels: Record<Triwulan, string> = {
+    1: 'Januari–Maret',
+    2: 'April–Juni',
+    3: 'Juli–September',
+    4: 'Oktober–Desember',
+  };
+  const twMonths: Record<Triwulan, [number, number, number]> = {
+    1: [1, 2, 3],
+    2: [4, 5, 6],
+    3: [7, 8, 9],
+    4: [10, 11, 12],
+  };
+
+  const honorBudgetItems = budgetItems.filter(isHonorCategory);
+  const honorItemMap = new Map(honorBudgetItems.map((i) => [i.id, i]));
+
+  const nextTransactions = transactions.map((tx) => {
+    if (tx.jenis !== 'pengeluaran' || !tx.budgetItemId) return tx;
+    const item = honorItemMap.get(tx.budgetItemId);
+    if (!item) return tx;
+    const rec = defaultRecipientForItem(item, staffList);
+    return {
+      ...tx,
+      penerima: rec.penerima,
+      jabatanPenerima: rec.jabatan,
+    };
+  });
+
+  const nextHonor: HonorRecipient[] = [];
+
+  ([1, 2, 3, 4] as Triwulan[]).forEach((tw) => {
+    const key = `tw${tw}` as 'tw1' | 'tw2' | 'tw3' | 'tw4';
+    honorBudgetItems.forEach((item) => {
+      const paguTw = item[key] || 0;
+      const itemTxTw = nextTransactions.filter(
+        (t) => t.jenis === 'pengeluaran' && t.budgetItemId === item.id && t.triwulan === tw
+      );
+      const totalTwNominal = itemTxTw.reduce((s, t) => s + t.nominal, 0) || paguTw;
+      if (totalTwNominal <= 0) return;
+
+      const fallbackRec = defaultRecipientForItem(item, staffList);
+
+      if (isMonthlyRoutineItem(item)) {
+        const baseMonthAmt = Math.floor(totalTwNominal / 3);
+        const remainder = totalTwNominal - baseMonthAmt * 3;
+        twMonths[tw].forEach((m, mIdx) => {
+          const mmStr = String(m).padStart(2, '0');
+          const ym = `${year}-${mmStr}`;
+          const matchedMonthTx = itemTxTw.find(
+            (t) => (t.bulanKewajiban || t.tanggal.slice(0, 7)) === ym
+          );
+          const monthAmt = matchedMonthTx
+            ? matchedMonthTx.nominal
+            : mIdx === 2
+            ? baseMonthAmt + remainder
+            : baseMonthAmt;
+          if (monthAmt <= 0) return;
+
+          const namaBulan = BULAN_INDO[m - 1];
+          const volLabel = `1 Bulan (${namaBulan} ${year})`;
+          nextHonor.push(
+            ...buildHonorRecipientsForItemMonth({
+              item,
+              tw,
+              ym,
+              mmStr,
+              volLabel,
+              targetAmount: monthAmt,
+              staffList,
+              fallbackRec,
+              nominalMode,
+            })
+          );
+        });
+      } else {
+        const eventMonth =
+          itemTxTw[0]?.bulanKewajiban ||
+          itemTxTw[0]?.tanggal.slice(0, 7) ||
+          `${year}-${String(twMonths[tw][2]).padStart(2, '0')}`;
+        nextHonor.push(
+          ...buildHonorRecipientsForNonMonthlyItem({
+            item,
+            tw,
+            itemEventMonth: eventMonth,
+            bulanLabel: twLabels[tw],
+            amount: totalTwNominal,
+            staffList,
+            fallbackRec,
+          })
+        );
+      }
+    });
+  });
+
+  return { transactions: nextTransactions, honorRecipients: nextHonor };
 }
 
 /**

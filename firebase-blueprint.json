@@ -60,7 +60,12 @@
         "tanggalPencairanTw1": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "tanggalPencairanTw2": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "tanggalPencairanTw3": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "tanggalPencairanTw4": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+        "tanggalPencairanTw4": { "type": "string", "maxLength": 20, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "logoSekolah": {
+          "type": "string",
+          "maxLength": 200000,
+          "pattern": "^$|^data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+$"
+        }
       },
       "required": [
         "namaSekolah",

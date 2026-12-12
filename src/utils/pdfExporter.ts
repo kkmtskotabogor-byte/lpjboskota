@@ -26,14 +26,46 @@ function getReportDateForFilter(school: SchoolProfile, tw: TriwulanFilter): stri
   return formatTanggalIndo(school.tanggalLaporanTw4);
 }
 
+function drawLogoInBox(
+  doc: jsPDF,
+  logoDataUrl: string | undefined,
+  boxX: number,
+  boxY: number,
+  maxW: number,
+  maxH: number
+): boolean {
+  if (!logoDataUrl || !logoDataUrl.startsWith('data:image/')) return false;
+  try {
+    const format = logoDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    const props = doc.getImageProperties(logoDataUrl);
+    const iw = props.width || 1;
+    const ih = props.height || 1;
+    const scale = Math.min(maxW / iw, maxH / ih);
+    const drawW = iw * scale;
+    const drawH = ih * scale;
+    const dx = boxX + (maxW - drawW) / 2;
+    const dy = boxY + (maxH - drawH) / 2;
+    doc.addImage(logoDataUrl, format, dx, dy, drawW, drawH);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function drawKopSurat(doc: jsPDF, school: SchoolProfile, startY = 14): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   const centerX = pageWidth / 2;
 
+  const hasLogo = drawLogoInBox(doc, school.logoSekolah, 16, startY - 3, 15, 15);
+  const maxTextWidth = hasLogo ? pageWidth - 76 : pageWidth - 36;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(15, 23, 42);
-  doc.text(school.namaSekolah.toUpperCase(), centerX, startY, { align: 'center' });
+  doc.text(school.namaSekolah.toUpperCase(), centerX, startY, {
+    align: 'center',
+    maxWidth: maxTextWidth,
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -42,13 +74,13 @@ function drawKopSurat(doc: jsPDF, school: SchoolProfile, startY = 14): number {
     `NPSN: ${school.npsn}  |  Status: ${school.statusSekolah}  |  ${school.kota}, ${school.provinsi}`,
     centerX,
     startY + 5,
-    { align: 'center' }
+    { align: 'center', maxWidth: maxTextWidth }
   );
   doc.text(
     `${school.alamat}  —  Sumber Dana: ${school.sumberDana} (TA ${school.tahunAnggaran})`,
     centerX,
     startY + 9.5,
-    { align: 'center' }
+    { align: 'center', maxWidth: maxTextWidth }
   );
 
   doc.setDrawColor(15, 23, 42);
@@ -432,14 +464,24 @@ function drawSingleKwitansi(
   doc.setLineWidth(0.15);
   doc.rect(x + 1.2, topY + 1.2, w - 2.4, h - 2.4);
 
+  const hasLogo = drawLogoInBox(doc, school.logoSekolah, x + 5, topY + 3.2, 13.5, 13.5);
+  const kopTextX = hasLogo ? x + 21 : x + 6;
+  const maxKopTextW = hasLogo ? 98 : 112;
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   doc.setTextColor(15, 23, 42);
-  doc.text(school.namaSekolah.toUpperCase(), x + 6, topY + 8);
+  doc.text(school.namaSekolah.toUpperCase(), kopTextX, topY + 8, { maxWidth: maxKopTextW });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.4);
   doc.setTextColor(71, 85, 105);
-  doc.text(`${school.sumberDana} — Tahun Anggaran ${school.tahunAnggaran}`, x + 6, topY + 12.2);
+  doc.text(`${school.sumberDana} — Tahun Anggaran ${school.tahunAnggaran}`, kopTextX, topY + 12.2, {
+    maxWidth: maxKopTextW,
+  });
+  doc.setFontSize(6.9);
+  doc.text(`NPSN: ${school.npsn} · ${school.kota}`, kopTextX, topY + 16, {
+    maxWidth: maxKopTextW,
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);

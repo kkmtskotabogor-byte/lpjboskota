@@ -12,12 +12,14 @@ import {
   BkuTransaction,
   BudgetItem,
   HonorRecipient,
+  SchoolProfile,
   Triwulan,
   TriwulanFilter,
 } from '../types/lpj';
 import { formatBulanTahunIndo, formatRupiah } from '../utils/formatters';
 
 interface HonorModuleProps {
+  school: SchoolProfile;
   budgetItems: BudgetItem[];
   transactions: BkuTransaction[];
   honorRecipients: HonorRecipient[];
@@ -34,6 +36,7 @@ interface HonorModuleProps {
 }
 
 export const HonorModule: React.FC<HonorModuleProps> = ({
+  school,
   budgetItems,
   transactions,
   honorRecipients,
@@ -581,6 +584,23 @@ export const HonorModule: React.FC<HonorModuleProps> = ({
       </div>
 
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 bg-white border-b-2 border-slate-800 flex items-center justify-center gap-4">
+          {school.logoSekolah && (
+            <img
+              src={school.logoSekolah}
+              alt={`Logo ${school.namaSekolah}`}
+              className="w-12 h-12 object-contain shrink-0"
+            />
+          )}
+          <div className="text-center">
+            <div className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+              {school.namaSekolah}
+            </div>
+            <div className="text-[11px] text-slate-600 mt-0.5">
+              NPSN: {school.npsn} · {school.alamat}, {school.kota} · {school.sumberDana} (TA {school.tahunAnggaran})
+            </div>
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>

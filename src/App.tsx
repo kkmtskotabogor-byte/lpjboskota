@@ -1375,6 +1375,7 @@ export default function App() {
 
           {activeModule === 'honor' && (
             <HonorModule
+              school={workspace.school}
               budgetItems={workspace.budgetItems}
               transactions={workspace.transactions}
               honorRecipients={workspace.honorRecipients}

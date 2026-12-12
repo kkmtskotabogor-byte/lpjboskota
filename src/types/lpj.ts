@@ -23,6 +23,7 @@ export interface SchoolProfile {
   tanggalPencairanTw2: string;
   tanggalPencairanTw3: string;
   tanggalPencairanTw4: string;
+  logoSekolah?: string;
 }
 
 export interface BudgetItem {

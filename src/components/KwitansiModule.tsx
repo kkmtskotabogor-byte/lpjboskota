@@ -307,15 +307,24 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
             <>
               <section className="bg-white border-2 border-slate-800 rounded-md p-6 sm:p-8">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-300">
-                  <div>
-                    <div className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                      {school.namaSekolah}
-                    </div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      {school.sumberDana} · Tahun Anggaran {school.tahunAnggaran}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      NPSN: {school.npsn} · {school.kota}
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {school.logoSekolah && (
+                      <img
+                        src={school.logoSekolah}
+                        alt={`Logo ${school.namaSekolah}`}
+                        className="w-12 h-12 object-contain shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+                        {school.namaSekolah}
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        {school.sumberDana} · Tahun Anggaran {school.tahunAnggaran}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        NPSN: {school.npsn} · {school.kota}
+                      </div>
                     </div>
                   </div>
 

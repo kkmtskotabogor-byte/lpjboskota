@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
+  ImagePlus,
   Link2,
   RotateCcw,
   Save,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 import {
@@ -210,6 +212,9 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
 }) => {
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [logoStatus, setLogoStatus] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPublishLink, setCopiedPublishLink] = useState(false);
   const [joinInput, setJoinInput] = useState('');
@@ -218,6 +223,98 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   useEffect(() => {
     setDraft(school);
   }, [school]);
+
+  const processLogoFile = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+      reader.onload = () => {
+        const src = String(reader.result || '');
+        const img = new Image();
+        img.onerror = () => reject(new Error('Format gambar tidak didukung browser.'));
+        img.onload = () => {
+          const renderScaled = (maxDim: number, mime: 'image/png' | 'image/jpeg', quality?: number) => {
+            const w = img.naturalWidth || 200;
+            const h = img.naturalHeight || 200;
+            const scale = Math.min(1, maxDim / Math.max(w, h));
+            const outW = Math.max(1, Math.round(w * scale));
+            const outH = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = outW;
+            canvas.height = outH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Canvas tidak tersedia.');
+            if (mime === 'image/jpeg') {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, outW, outH);
+            }
+            ctx.drawImage(img, 0, 0, outW, outH);
+            return canvas.toDataURL(mime, quality);
+          };
+
+          try {
+            let dataUrl = renderScaled(220, 'image/png');
+            if (dataUrl.length > 160_000) {
+              dataUrl = renderScaled(160, 'image/png');
+            }
+            if (dataUrl.length > 160_000) {
+              dataUrl = renderScaled(220, 'image/jpeg', 0.85);
+            }
+            if (dataUrl.length > 190_000) {
+              dataUrl = renderScaled(160, 'image/jpeg', 0.72);
+            }
+            if (dataUrl.length > 195_000) {
+              reject(new Error('Ukuran logo terlalu besar setelah dikompres. Gunakan gambar lebih sederhana.'));
+              return;
+            }
+            resolve(dataUrl);
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error('Gagal memproses logo.'));
+          }
+        };
+        img.src = src;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoStatus({ type: 'error', text: 'Pilih file gambar (PNG, JPG, WebP, atau SVG).' });
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    setLogoStatus(null);
+    try {
+      const processed = await processLogoFile(file);
+      const nextProfile: SchoolProfile = { ...draft, logoSekolah: processed };
+      setDraft(nextProfile);
+      onUpdateSchool(nextProfile);
+      setLogoStatus({
+        type: 'ok',
+        text: 'Logo sekolah tersimpan dan otomatis tampil di Kop Kwitansi serta Daftar Penerima Honor.',
+      });
+    } catch (err) {
+      setLogoStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengunggah logo sekolah.',
+      });
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    const nextProfile: SchoolProfile = { ...draft };
+    delete nextProfile.logoSekolah;
+    setDraft(nextProfile);
+    onUpdateSchool(nextProfile);
+    setLogoStatus({ type: 'ok', text: 'Logo sekolah dihapus dari Kop dokumen.' });
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -450,6 +547,73 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
         onSubmit={handleSave}
         className="bg-white border border-slate-200 rounded-xl p-6 space-y-6"
       >
+        {/* Upload Logo Sekolah untuk Kop Kwitansi & Daftar Honor */}
+        <div className="pb-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-16 h-16 shrink-0 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden p-1">
+              {draft.logoSekolah ? (
+                <img
+                  src={draft.logoSekolah}
+                  alt={`Logo ${draft.namaSekolah}`}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <ImagePlus className="w-6 h-6 text-slate-400" />
+              )}
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="text-xs font-semibold text-slate-900">
+                Logo Sekolah / Madrasah (Kop Kwitansi &amp; Daftar Penerima Honor)
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Unggah file PNG/JPG logo instansi. Logo otomatis disesuaikan ukurannya, disinkronkan ke cloud, dan dicetak di Kop Kwitansi BOS serta Kop Daftar Penerima Honorarium.
+              </p>
+              {logoStatus && (
+                <p
+                  className={`text-[11px] font-medium ${
+                    logoStatus.type === 'error' ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {logoStatus.text}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={logoInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              onChange={(e) => void handleLogoFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={isUploadingLogo}
+              onClick={() => logoInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              {isUploadingLogo
+                ? 'Memproses...'
+                : draft.logoSekolah
+                ? 'Ganti Logo'
+                : 'Upload Logo Sekolah'}
+            </button>
+            {draft.logoSekolah && (
+              <button
+                type="button"
+                onClick={handleRemoveLogo}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Hapus Logo
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">

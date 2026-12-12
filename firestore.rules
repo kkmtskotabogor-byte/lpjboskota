@@ -89,7 +89,8 @@ service cloud.firestore {
           'tahunAnggaran', 'sumberDana', 'nomorSkNphd', 'kepalaSekolah', 'nipKepala',
           'bendaharaBos', 'nipBendahara', 'tanggalLaporanTw1', 'tanggalLaporanTw2',
           'tanggalLaporanTw3', 'tanggalLaporanTw4', 'tanggalPencairanTw1',
-          'tanggalPencairanTw2', 'tanggalPencairanTw3', 'tanggalPencairanTw4'
+          'tanggalPencairanTw2', 'tanggalPencairanTw3', 'tanggalPencairanTw4',
+          'logoSekolah'
         ])
         && s.namaSekolah is string && s.namaSekolah.size() <= 200
         && s.npsn is string && s.npsn.size() <= 50
@@ -111,7 +112,12 @@ service cloud.firestore {
         && isValidDateStr(s.tanggalPencairanTw1)
         && isValidDateStr(s.tanggalPencairanTw2)
         && isValidDateStr(s.tanggalPencairanTw3)
-        && isValidDateStr(s.tanggalPencairanTw4);
+        && isValidDateStr(s.tanggalPencairanTw4)
+        && (!('logoSekolah' in s) || (
+          s.logoSekolah is string
+          && s.logoSekolah.size() <= 200000
+          && s.logoSekolah.matches('^$|^data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+$')
+        ));
     }
 
     function isValidWorkspace(data) {

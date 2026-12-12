@@ -208,6 +208,12 @@ function clampTriwulan(val: unknown): Triwulan {
 export function sanitizeSchoolProfile(school: SchoolProfile): SchoolProfile {
   const merged = { ...INITIAL_SCHOOL_PROFILE, ...school };
   const yearStr = clampStr(merged.tahunAnggaran, 20);
+  const logoRaw = typeof merged.logoSekolah === 'string' ? merged.logoSekolah.trim() : '';
+  const validLogo =
+    logoRaw.length <= 200_000 &&
+    /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logoRaw)
+      ? logoRaw
+      : '';
   return {
     namaSekolah: clampStr(merged.namaSekolah, 200) || INITIAL_SCHOOL_PROFILE.namaSekolah,
     npsn: clampStr(merged.npsn, 50),
@@ -230,6 +236,7 @@ export function sanitizeSchoolProfile(school: SchoolProfile): SchoolProfile {
     tanggalPencairanTw2: clampDate(merged.tanggalPencairanTw2),
     tanggalPencairanTw3: clampDate(merged.tanggalPencairanTw3),
     tanggalPencairanTw4: clampDate(merged.tanggalPencairanTw4),
+    ...(validLogo ? { logoSekolah: validLogo } : {}),
   };
 }
 

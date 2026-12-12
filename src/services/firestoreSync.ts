@@ -155,6 +155,19 @@ export function buildRoomShareUrl(cred: CloudRoomCredential): string {
   return url.toString();
 }
 
+export function buildPublishedShareUrl(cred: CloudRoomCredential): string | null {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.hostname.startsWith('ais-dev-')) return null;
+    url.hostname = url.hostname.replace(/^ais-dev-/, 'ais-pre-');
+    url.searchParams.set('ws', cred.workspaceId);
+    url.searchParams.set('key', cred.joinKey);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeDocId(raw: string, fallbackPrefix = 'doc'): string {
   const cleaned = String(raw || '')
     .trim()

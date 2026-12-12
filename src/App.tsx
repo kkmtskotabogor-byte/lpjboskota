@@ -39,6 +39,7 @@ import {
   signOutUser,
 } from './firebase';
 import {
+  buildPublishedShareUrl,
   buildRoomShareUrl,
   type CloudRoomCredential,
   createNewRoomCredential,
@@ -216,6 +217,7 @@ export default function App() {
   const [isCloudConnected, setIsCloudConnected] = useState(false);
   const [anonBlockedByConsole, setAnonBlockedByConsole] = useState(false);
   const [copiedSidebarLink, setCopiedSidebarLink] = useState(false);
+  const [copiedPublishLink, setCopiedPublishLink] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [, setFatalError] = useState<Error | null>(null);
 
@@ -284,6 +286,7 @@ export default function App() {
     authUser && (authUser.isAnonymous || authUser.emailVerified)
   );
   const roomShareUrl = useMemo(() => buildRoomShareUrl(roomCred), [roomCred]);
+  const publishedShareUrl = useMemo(() => buildPublishedShareUrl(roomCred), [roomCred]);
 
   useEffect(() => {
     if (!authReady || !currentUid || !currentCanSync || !authUser) {
@@ -438,6 +441,17 @@ export default function App() {
       await navigator.clipboard.writeText(roomShareUrl);
       setCopiedSidebarLink(true);
       setTimeout(() => setCopiedSidebarLink(false), 2500);
+    } catch {
+      setActiveModule('pengaturan');
+    }
+  };
+
+  const handleCopyPublishShareUrl = async () => {
+    if (!publishedShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(publishedShareUrl);
+      setCopiedPublishLink(true);
+      setTimeout(() => setCopiedPublishLink(false), 2500);
     } catch {
       setActiveModule('pengaturan');
     }
@@ -1117,18 +1131,34 @@ export default function App() {
                 Ruang: {roomCred.workspaceId}
               </div>
               {isCloudConnected && (
-                <button
-                  type="button"
-                  onClick={handleCopySidebarShareUrl}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-                >
-                  {copiedSidebarLink ? (
-                    <Check className="w-3 h-3" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
+                <>
+                  {publishedShareUrl && (
+                    <button
+                      type="button"
+                      onClick={handleCopyPublishShareUrl}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+                    >
+                      {copiedPublishLink ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      {copiedPublishLink ? 'Link Publish Tersalin!' : 'Salin Link Versi Publish'}
+                    </button>
                   )}
-                  {copiedSidebarLink ? 'Tautan Tersalin!' : 'Salin Link Perangkat Lain'}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleCopySidebarShareUrl}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+                  >
+                    {copiedSidebarLink ? (
+                      <Check className="w-3 h-3" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    {copiedSidebarLink ? 'Tautan Tersalin!' : 'Salin Link Perangkat Lain'}
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1407,6 +1437,7 @@ export default function App() {
               onResetAllDefault={handleResetDefault}
               roomWorkspaceId={roomCred.workspaceId}
               roomShareUrl={roomShareUrl}
+              publishedShareUrl={publishedShareUrl}
               isCloudConnected={isCloudConnected}
               isCloudLoading={isCloudLoading}
               cloudUserEmail={authUser?.isAnonymous ? null : authUser?.email || null}

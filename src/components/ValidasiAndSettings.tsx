@@ -179,6 +179,7 @@ interface PengaturanSekolahProps {
   onResetAllDefault: () => void;
   roomWorkspaceId?: string;
   roomShareUrl?: string;
+  publishedShareUrl?: string | null;
   isCloudConnected?: boolean;
   isCloudLoading?: boolean;
   cloudUserEmail?: string | null;
@@ -196,6 +197,7 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   onResetAllDefault,
   roomWorkspaceId,
   roomShareUrl,
+  publishedShareUrl,
   isCloudConnected,
   isCloudLoading,
   cloudUserEmail,
@@ -209,6 +211,7 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPublishLink, setCopiedPublishLink] = useState(false);
   const [joinInput, setJoinInput] = useState('');
   const [joinFeedback, setJoinFeedback] = useState<string | null>(null);
 
@@ -231,6 +234,17 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {
       setJoinFeedback('Salin manual tautan di kotak di bawah ini.');
+    }
+  };
+
+  const handleCopyPublishUrl = async () => {
+    if (!publishedShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(publishedShareUrl);
+      setCopiedPublishLink(true);
+      setTimeout(() => setCopiedPublishLink(false), 2500);
+    } catch {
+      setJoinFeedback('Salin manual tautan versi Publish di bawah ini.');
     }
   };
 
@@ -287,11 +301,25 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {publishedShareUrl && (
+              <button
+                type="button"
+                onClick={handleCopyPublishUrl}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+              >
+                {copiedPublishLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedPublishLink ? 'Link Publish Tersalin' : 'Salin Link Versi Publish'}
+              </button>
+            )}
             {roomShareUrl && (
               <button
                 type="button"
                 onClick={handleCopyShareUrl}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  publishedShareUrl
+                    ? 'text-slate-800 bg-white border border-slate-300 hover:bg-slate-50'
+                    : 'text-white bg-blue-900 hover:bg-blue-800'
+                }`}
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedLink ? 'Tautan Tersalin' : 'Salin Tautan Sinkron'}
@@ -321,17 +349,33 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
 
         {roomShareUrl && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Tautan Langsung untuk Perangkat Lain (Tanpa Login)
-              </label>
-              <input
-                type="text"
-                readOnly
-                value={roomShareUrl}
-                onFocus={(e) => e.target.select()}
-                className="w-full px-3 py-2 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
-              />
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Tautan Langsung untuk Perangkat Lain (Tanpa Login)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={roomShareUrl}
+                  onFocus={(e) => e.target.select()}
+                  className="w-full px-3 py-2 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+                />
+              </div>
+              {publishedShareUrl && (
+                <div>
+                  <label className="block text-[11px] font-medium text-blue-900 mb-1">
+                    Link Versi Publish dengan Data Ini (Buka di Tab/Domain Publish)
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={publishedShareUrl}
+                    onFocus={(e) => e.target.select()}
+                    className="w-full px-3 py-2 text-[11px] font-mono bg-blue-50/70 border border-blue-200 rounded-lg text-blue-950"
+                  />
+                </div>
+              )}
             </div>
 
             {onJoinRoomInput && (

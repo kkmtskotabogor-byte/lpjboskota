@@ -18,7 +18,7 @@ import {
   terbilangRupiah,
 } from './formatters';
 import { buildKwitansiVouchers } from './kwitansiBuilder';
-import { buildMonthlyBkuLedgers } from './bkuMonthly';
+import { buildMonthlyBkuLedgers, MonthlyBkuLedger } from './bkuMonthly';
 
 function getReportDateForFilter(school: SchoolProfile, tw: TriwulanFilter): string {
   if (tw === 1) return formatTanggalIndo(school.tanggalLaporanTw1);
@@ -120,7 +120,8 @@ function drawSignatureBlock(
     sigOffset = 17.5;
     nipOffset = 4;
   } else {
-    doc.addPage();
+    const isLandscape = pageWidth > pageHeight;
+    doc.addPage('a4', isLandscape ? 'landscape' : 'portrait');
     y = 20;
     sigOffset = 23;
     nipOffset = 4.5;
@@ -302,6 +303,169 @@ export function exportRkasPdf(school: SchoolProfile, items: BudgetItem[]): void 
   doc.save(`RKAS_Anggaran_BOS_${school.tahunAnggaran}.pdf`);
 }
 
+function renderSingleBkuMonthPage(
+  doc: jsPDF,
+  school: SchoolProfile,
+  month: MonthlyBkuLedger
+): void {
+  const yAfterKop = drawKopSurat(doc, school, 13);
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text(
+    `BUKU KAS UMUM (BKU) DANA BOS — BULAN ${month.bulanLabel.toUpperCase()}${
+      month.isNihil ? ' (NIHIL)' : ''
+    }`,
+    pageWidth / 2,
+    yAfterKop,
+    { align: 'center' }
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(
+    `Bulan: ${month.bulanLabel} (${getTriwulanLabel(month.triwulan)})  —  Tahun Anggaran ${school.tahunAnggaran}`,
+    pageWidth / 2,
+    yAfterKop + 4.5,
+    { align: 'center' }
+  );
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bodyRows: any[] = [
+    [
+      '-',
+      '-',
+      '-',
+      '-',
+      { content: `Saldo Awal Bulan ${month.namaBulan}`, styles: { fontStyle: 'bold' } },
+      month.saldoAwal > 0 ? formatRupiah(month.saldoAwal, false) : '-',
+      '-',
+      { content: formatRupiah(month.saldoAwal, false), styles: { fontStyle: 'bold' } },
+    ],
+  ];
+
+  if (month.isNihil) {
+    bodyRows.push([
+      '-',
+      '-',
+      '-',
+      { content: 'NIHIL', styles: { fontStyle: 'bold', textColor: [146, 64, 14] } },
+      {
+        content: `NIHIL — Tidak ada penerimaan maupun pengeluaran pada bulan ${month.bulanLabel}`,
+        styles: { fontStyle: 'bolditalic', textColor: [71, 85, 105] },
+      },
+      { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
+      { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
+      { content: formatRupiah(month.saldoAkhir, false), styles: { fontStyle: 'bold' } },
+    ]);
+  } else {
+    month.rows.forEach((tx, idx) => {
+      const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
+      const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
+
+      bodyRows.push([
+        idx + 1,
+        tx.tanggal,
+        tx.kodeRekening,
+        tx.noBukti,
+        tx.uraian,
+        masuk > 0 ? formatRupiah(masuk, false) : '-',
+        keluar > 0 ? formatRupiah(keluar, false) : '-',
+        formatRupiah(tx.saldoSetelah, false),
+      ]);
+    });
+  }
+
+  bodyRows.push([
+    {
+      content: `JUMLAH BKU BULAN ${month.bulanLabel.toUpperCase()}${
+        month.isNihil ? ' (NIHIL)' : ''
+      }`,
+      colSpan: 5,
+      styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
+    },
+    {
+      content:
+        month.isNihil && month.saldoAwal === 0
+          ? 'NIHIL'
+          : formatRupiah(month.totalMasuk + month.saldoAwal, false),
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+    {
+      content: month.isNihil ? 'NIHIL' : formatRupiah(month.totalKeluar, false),
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+    {
+      content: formatRupiah(month.saldoAkhir, false),
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+  ]);
+
+  autoTable(doc, {
+    startY: yAfterKop + 7,
+    margin: { left: 14, right: 14, bottom: 10 },
+    head: [
+      [
+        'No.',
+        'Tanggal',
+        'Kode Rekening',
+        'No. Bukti',
+        'Uraian Transaksi',
+        'Penerimaan (Rp)',
+        'Pengeluaran (Rp)',
+        'Saldo (Rp)',
+      ],
+    ],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      fontSize: 8,
+      cellPadding: 1.8,
+      textColor: [15, 23, 42],
+      lineColor: [148, 163, 184],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [30, 58, 138],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      halign: 'center',
+    },
+    columnStyles: {
+      0: { cellWidth: 10, halign: 'center' },
+      1: { cellWidth: 22, halign: 'center' },
+      2: { cellWidth: 28, halign: 'center' },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 96 },
+      5: { cellWidth: 28, halign: 'right' },
+      6: { cellWidth: 28, halign: 'right' },
+      7: { cellWidth: 28, halign: 'right' },
+    },
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const finalY = (doc as any).lastAutoTable?.finalY || 130;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  let closeTextY = finalY + 6;
+  if (closeTextY + 27 > pageHeight - 8) {
+    doc.addPage('a4', 'landscape');
+    closeTextY = 20;
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const closeText = month.isNihil
+    ? `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum berstatus NIHIL (tidak ada mutasi penerimaan maupun pengeluaran) dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`
+    : `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum ditutup dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`;
+  doc.text(closeText, 14, closeTextY);
+
+  const closingIso =
+    month.monthNumber === 12 && school.tanggalLaporanTw4
+      ? school.tanggalLaporanTw4
+      : month.endOfMonthIso;
+  drawSignatureBlock(doc, school, closeTextY, formatTanggalIndo(closingIso), 6);
+}
+
 function appendBkuSection(
   doc: jsPDF,
   school: SchoolProfile,
@@ -319,163 +483,7 @@ function appendBkuSection(
     if (mIdx > 0) {
       doc.addPage('a4', 'landscape');
     }
-
-    const yAfterKop = drawKopSurat(doc, school, 13);
-    const pageWidth = doc.internal.pageSize.getWidth();
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text(
-      `BUKU KAS UMUM (BKU) DANA BOS — BULAN ${month.bulanLabel.toUpperCase()}${
-        month.isNihil ? ' (NIHIL)' : ''
-      }`,
-      pageWidth / 2,
-      yAfterKop,
-      { align: 'center' }
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.text(
-      `Bulan: ${month.bulanLabel} (${getTriwulanLabel(month.triwulan)})  —  Tahun Anggaran ${school.tahunAnggaran}`,
-      pageWidth / 2,
-      yAfterKop + 4.5,
-      { align: 'center' }
-    );
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const bodyRows: any[] = [
-      [
-        '-',
-        '-',
-        '-',
-        '-',
-        { content: `Saldo Awal Bulan ${month.namaBulan}`, styles: { fontStyle: 'bold' } },
-        month.saldoAwal > 0 ? formatRupiah(month.saldoAwal, false) : '-',
-        '-',
-        { content: formatRupiah(month.saldoAwal, false), styles: { fontStyle: 'bold' } },
-      ],
-    ];
-
-    if (month.isNihil) {
-      bodyRows.push([
-        '-',
-        '-',
-        '-',
-        { content: 'NIHIL', styles: { fontStyle: 'bold', textColor: [146, 64, 14] } },
-        {
-          content: `NIHIL — Tidak ada penerimaan maupun pengeluaran pada bulan ${month.bulanLabel}`,
-          styles: { fontStyle: 'bolditalic', textColor: [71, 85, 105] },
-        },
-        { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
-        { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
-        { content: formatRupiah(month.saldoAkhir, false), styles: { fontStyle: 'bold' } },
-      ]);
-    } else {
-      month.rows.forEach((tx, idx) => {
-        const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
-        const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
-
-        bodyRows.push([
-          idx + 1,
-          tx.tanggal,
-          tx.kodeRekening,
-          tx.noBukti,
-          tx.uraian,
-          masuk > 0 ? formatRupiah(masuk, false) : '-',
-          keluar > 0 ? formatRupiah(keluar, false) : '-',
-          formatRupiah(tx.saldoSetelah, false),
-        ]);
-      });
-    }
-
-    bodyRows.push([
-      {
-        content: `JUMLAH BKU BULAN ${month.bulanLabel.toUpperCase()}${
-          month.isNihil ? ' (NIHIL)' : ''
-        }`,
-        colSpan: 5,
-        styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
-      },
-      {
-        content:
-          month.isNihil && month.saldoAwal === 0
-            ? 'NIHIL'
-            : formatRupiah(month.totalMasuk + month.saldoAwal, false),
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-      {
-        content: month.isNihil ? 'NIHIL' : formatRupiah(month.totalKeluar, false),
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-      {
-        content: formatRupiah(month.saldoAkhir, false),
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-    ]);
-
-    autoTable(doc, {
-      startY: yAfterKop + 7,
-      margin: { left: 14, right: 14, bottom: 10 },
-      head: [
-        [
-          'No.',
-          'Tanggal',
-          'Kode Rekening',
-          'No. Bukti',
-          'Uraian Transaksi',
-          'Penerimaan (Rp)',
-          'Pengeluaran (Rp)',
-          'Saldo (Rp)',
-        ],
-      ],
-      body: bodyRows,
-      theme: 'grid',
-      styles: {
-        fontSize: 8,
-        cellPadding: 1.8,
-        textColor: [15, 23, 42],
-        lineColor: [148, 163, 184],
-        lineWidth: 0.2,
-      },
-      headStyles: {
-        fillColor: [30, 58, 138],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { cellWidth: 10, halign: 'center' },
-        1: { cellWidth: 22, halign: 'center' },
-        2: { cellWidth: 28, halign: 'center' },
-        3: { cellWidth: 26, halign: 'center' },
-        4: { cellWidth: 96 },
-        5: { cellWidth: 28, halign: 'right' },
-        6: { cellWidth: 28, halign: 'right' },
-        7: { cellWidth: 28, halign: 'right' },
-      },
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const finalY = (doc as any).lastAutoTable?.finalY || 130;
-    const pageHeight = doc.internal.pageSize.getHeight();
-    let closeTextY = finalY + 6;
-    if (closeTextY + 27 > pageHeight - 8) {
-      doc.addPage('a4', 'landscape');
-      closeTextY = 20;
-    }
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    const closeText = month.isNihil
-      ? `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum berstatus NIHIL (tidak ada mutasi penerimaan maupun pengeluaran) dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`
-      : `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum ditutup dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`;
-    doc.text(closeText, 14, closeTextY);
-
-    const closingIso =
-      month.monthNumber === 12 && school.tanggalLaporanTw4
-        ? school.tanggalLaporanTw4
-        : month.endOfMonthIso;
-    drawSignatureBlock(doc, school, closeTextY, formatTanggalIndo(closingIso), 6);
+    renderSingleBkuMonthPage(doc, school, month);
   });
 }
 
@@ -662,39 +670,254 @@ function drawSingleKwitansi(
   doc.text(tx.jabatanPenerima || 'Penerima', col3, sigTop + 27);
 }
 
-export function exportKwitansiPdf(
+function appendKwitansiPages(
+  doc: jsPDF,
   school: SchoolProfile,
-  transactions: BkuTransaction[],
-  filenameLabel = 'Semua',
-  allTransactions?: BkuTransaction[]
+  vouchers: BkuTransaction[],
+  refTransactions: BkuTransaction[],
+  addPageOnFirst = false
 ): void {
-  const expenses = transactions
+  const sorted = vouchers
     .filter((t) => t.jenis === 'pengeluaran')
     .sort((a, b) => {
       const dateCmp = a.tanggal.localeCompare(b.tanggal);
       if (dateCmp !== 0) return dateCmp;
       return a.noBukti.localeCompare(b.noBukti, undefined, { numeric: true });
     });
-  if (expenses.length === 0) return;
 
-  const refList = allTransactions || transactions;
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  expenses.forEach((tx, idx) => {
-    if (idx > 0 && idx % 2 === 0) {
+  sorted.forEach((tx, idx) => {
+    if (idx % 2 === 0 && (addPageOnFirst || idx > 0)) {
       doc.addPage('a4', 'portrait');
     }
     const topY = idx % 2 === 0 ? 14 : 154;
-    drawSingleKwitansi(doc, school, tx, topY, refList);
+    drawSingleKwitansi(doc, school, tx, topY, refTransactions);
 
-    if (idx % 2 === 0 && idx + 1 < expenses.length) {
+    if (idx % 2 === 0 && idx + 1 < sorted.length) {
       doc.setDrawColor(148, 163, 184);
       doc.setLineDashPattern([2, 2], 0);
       doc.line(10, 148, 200, 148);
       doc.setLineDashPattern([], 0);
     }
   });
+}
+
+export function exportKwitansiPdf(
+  school: SchoolProfile,
+  transactions: BkuTransaction[],
+  filenameLabel = 'Semua',
+  allTransactions?: BkuTransaction[]
+): void {
+  const expenses = transactions.filter((t) => t.jenis === 'pengeluaran');
+  if (expenses.length === 0) return;
+
+  const refList = allTransactions || transactions;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  appendKwitansiPages(doc, school, expenses, refList, false);
 
   doc.save(`Kwitansi_BOS_${filenameLabel}_${school.tahunAnggaran}.pdf`);
+}
+
+interface HonorGroup {
+  key: string;
+  item: BudgetItem | undefined;
+  tw: Triwulan;
+  bulan: string;
+  rows: HonorRecipient[];
+}
+
+function buildHonorGroups(
+  budgetItems: BudgetItem[],
+  honorRecipients: HonorRecipient[],
+  filterBudgetId: string | 'all',
+  twFilter: TriwulanFilter,
+  monthFilter: string | 'all' = 'all'
+): HonorGroup[] {
+  const filtered = honorRecipients.filter((hr) => {
+    const matchItem = filterBudgetId === 'all' || hr.budgetItemId === filterBudgetId;
+    const matchTw = twFilter === 'all' || hr.triwulan === twFilter;
+    const matchMonth = monthFilter === 'all' || hr.bulan === monthFilter;
+    return matchItem && matchTw && matchMonth;
+  });
+
+  const groups = new Map<string, HonorGroup>();
+  filtered.forEach((hr) => {
+    const monthKey = hr.bulan || `tw${hr.triwulan}`;
+    const key = `${hr.budgetItemId}__${monthKey}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(hr);
+    } else {
+      groups.set(key, {
+        key,
+        item: budgetItems.find((b) => b.id === hr.budgetItemId),
+        tw: hr.triwulan,
+        bulan: hr.bulan || '',
+        rows: [hr],
+      });
+    }
+  });
+
+  return Array.from(groups.values()).sort((a, b) => {
+    const mCmp = (a.bulan || '').localeCompare(b.bulan || '');
+    if (mCmp !== 0) return mCmp;
+    if (a.tw !== b.tw) return a.tw - b.tw;
+    return (a.item?.uraian || '').localeCompare(b.item?.uraian || '');
+  });
+}
+
+function findMatchingExpenseForHonorGroup(
+  grp: HonorGroup,
+  transactions: BkuTransaction[]
+): BkuTransaction | undefined {
+  const itemExpenses = transactions.filter(
+    (t) =>
+      t.jenis === 'pengeluaran' &&
+      t.budgetItemId === grp.item?.id &&
+      t.triwulan === grp.tw
+  );
+  if (itemExpenses.length === 0) return undefined;
+
+  if (grp.bulan) {
+    const exact = itemExpenses.find(
+      (t) => (t.bulanKewajiban || t.tanggal.slice(0, 7)) === grp.bulan
+    );
+    if (exact) return exact;
+  }
+
+  if (itemExpenses.length === 1) {
+    return itemExpenses[0];
+  }
+  return itemExpenses[0];
+}
+
+function renderSingleHonorGroupPage(
+  doc: jsPDF,
+  school: SchoolProfile,
+  grp: HonorGroup,
+  transactions: BkuTransaction[]
+): void {
+  const yAfterKop = drawKopSurat(doc, school, 13);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const titleHonor = grp.item?.uraian || 'Honorarium Kegiatan BOS';
+  const bulanLabel = grp.bulan ? formatBulanTahunIndo(grp.bulan) : '';
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text(
+    `DAFTAR PENERIMAAN HONORARIUM — ${titleHonor.toUpperCase()}${
+      bulanLabel ? ` (${bulanLabel.toUpperCase()})` : ''
+    }`,
+    pageWidth / 2,
+    yAfterKop,
+    { align: 'center' }
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.text(
+    `${bulanLabel ? `Bulan ${bulanLabel} (${getTriwulanLabel(grp.tw)})` : getTriwulanLabel(grp.tw)}  |  Tahun Anggaran ${school.tahunAnggaran}  |  Kode Rekening: ${grp.item?.kodeRekening || '-'}`,
+    pageWidth / 2,
+    yAfterKop + 4.5,
+    { align: 'center' }
+  );
+
+  const totalBruto = grp.rows.reduce((s, r) => s + r.jumlahBruto, 0);
+  const totalPph = grp.rows.reduce((s, r) => s + r.pphNominal, 0);
+  const totalNetto = grp.rows.reduce((s, r) => s + r.jumlahNetto, 0);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bodyRows: any[] = grp.rows.map((r, idx) => {
+    const noUrut = idx + 1;
+    const ttdZigZag =
+      noUrut % 2 === 1 ? `${noUrut}. .....................` : `            ${noUrut}. .....................`;
+    return [
+      noUrut,
+      r.nama,
+      r.jabatan,
+      r.golongan || '-',
+      r.rincianVolume,
+      formatRupiah(r.satuanNominal, false),
+      formatRupiah(r.jumlahBruto, false),
+      r.pphNominal > 0 ? formatRupiah(r.pphNominal, false) : '-',
+      formatRupiah(r.jumlahNetto, false),
+      ttdZigZag,
+    ];
+  });
+
+  bodyRows.push([
+    {
+      content: 'JUMLAH TOTAL PENERIMAAN HONORARIUM',
+      colSpan: 6,
+      styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
+    },
+    {
+      content: formatRupiah(totalBruto, false),
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+    {
+      content: totalPph > 0 ? formatRupiah(totalPph, false) : '-',
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+    {
+      content: formatRupiah(totalNetto, false),
+      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+    },
+    { content: '', styles: { fillColor: [241, 245, 249] } },
+  ]);
+
+  autoTable(doc, {
+    startY: yAfterKop + 6.5,
+    margin: { left: 14, right: 14, bottom: 10 },
+    head: [
+      [
+        'No.',
+        'Nama Penerima',
+        'Jabatan / Tugas',
+        'Gol.',
+        'Volume',
+        'Satuan (Rp)',
+        'Jumlah Bruto (Rp)',
+        'PPh 21 (Rp)',
+        'Diterima Netto (Rp)',
+        'Tanda Tangan',
+      ],
+    ],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.8,
+      cellPadding: 1.7,
+      textColor: [15, 23, 42],
+      lineColor: [148, 163, 184],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [30, 58, 138],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      halign: 'center',
+    },
+    columnStyles: {
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 41 },
+      2: { cellWidth: 34 },
+      3: { cellWidth: 20, halign: 'center' },
+      4: { cellWidth: 35 },
+      5: { cellWidth: 22, halign: 'right' },
+      6: { cellWidth: 25, halign: 'right' },
+      7: { cellWidth: 20, halign: 'right' },
+      8: { cellWidth: 26, halign: 'right' },
+      9: { cellWidth: 37 },
+    },
+  });
+
+  const matchingTx = findMatchingExpenseForHonorGroup(grp, transactions);
+  const signDate = matchingTx
+    ? formatTanggalIndo(matchingTx.tanggal)
+    : getReportDateForFilter(school, grp.tw);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const finalY = (doc as any).lastAutoTable?.finalY || 130;
+  drawSignatureBlock(doc, school, finalY, signDate, 7);
 }
 
 function appendHonorTablesSection(
@@ -707,172 +930,19 @@ function appendHonorTablesSection(
   monthFilter: string | 'all' = 'all',
   transactions: BkuTransaction[] = []
 ): void {
-  const filtered = honorRecipients.filter((hr) => {
-    const matchItem = filterBudgetId === 'all' || hr.budgetItemId === filterBudgetId;
-    const matchTw = twFilter === 'all' || hr.triwulan === twFilter;
-    const matchMonth = monthFilter === 'all' || hr.bulan === monthFilter;
-    return matchItem && matchTw && matchMonth;
-  });
-
-  const groups = new Map<
-    string,
-    { item: BudgetItem | undefined; tw: Triwulan; bulan: string; rows: HonorRecipient[] }
-  >();
-  filtered.forEach((hr) => {
-    const monthKey = hr.bulan || `tw${hr.triwulan}`;
-    const key = `${hr.budgetItemId}__${monthKey}`;
-    const existing = groups.get(key);
-    if (existing) {
-      existing.rows.push(hr);
-    } else {
-      groups.set(key, {
-        item: budgetItems.find((b) => b.id === hr.budgetItemId),
-        tw: hr.triwulan,
-        bulan: hr.bulan || '',
-        rows: [hr],
-      });
-    }
-  });
-
-  const groupList = Array.from(groups.values()).sort((a, b) => {
-    const mCmp = (a.bulan || '').localeCompare(b.bulan || '');
-    if (mCmp !== 0) return mCmp;
-    if (a.tw !== b.tw) return a.tw - b.tw;
-    return (a.item?.uraian || '').localeCompare(b.item?.uraian || '');
-  });
+  const groupList = buildHonorGroups(
+    budgetItems,
+    honorRecipients,
+    filterBudgetId,
+    twFilter,
+    monthFilter
+  );
 
   groupList.forEach((grp, gIdx) => {
     if (gIdx > 0) {
       doc.addPage('a4', 'landscape');
     }
-    const yAfterKop = drawKopSurat(doc, school, 13);
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const titleHonor = grp.item?.uraian || 'Honorarium Kegiatan BOS';
-    const bulanLabel = grp.bulan ? formatBulanTahunIndo(grp.bulan) : '';
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text(
-      `DAFTAR PENERIMAAN HONORARIUM — ${titleHonor.toUpperCase()}${
-        bulanLabel ? ` (${bulanLabel.toUpperCase()})` : ''
-      }`,
-      pageWidth / 2,
-      yAfterKop,
-      { align: 'center' }
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.8);
-    doc.text(
-      `${bulanLabel ? `Bulan ${bulanLabel} (${getTriwulanLabel(grp.tw)})` : getTriwulanLabel(grp.tw)}  |  Tahun Anggaran ${school.tahunAnggaran}  |  Kode Rekening: ${grp.item?.kodeRekening || '-'}`,
-      pageWidth / 2,
-      yAfterKop + 4.5,
-      { align: 'center' }
-    );
-
-    const totalBruto = grp.rows.reduce((s, r) => s + r.jumlahBruto, 0);
-    const totalPph = grp.rows.reduce((s, r) => s + r.pphNominal, 0);
-    const totalNetto = grp.rows.reduce((s, r) => s + r.jumlahNetto, 0);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const bodyRows: any[] = grp.rows.map((r, idx) => {
-      const noUrut = idx + 1;
-      const ttdZigZag =
-        noUrut % 2 === 1 ? `${noUrut}. .....................` : `            ${noUrut}. .....................`;
-      return [
-        noUrut,
-        r.nama,
-        r.jabatan,
-        r.golongan || '-',
-        r.rincianVolume,
-        formatRupiah(r.satuanNominal, false),
-        formatRupiah(r.jumlahBruto, false),
-        r.pphNominal > 0 ? formatRupiah(r.pphNominal, false) : '-',
-        formatRupiah(r.jumlahNetto, false),
-        ttdZigZag,
-      ];
-    });
-
-    bodyRows.push([
-      {
-        content: 'JUMLAH TOTAL PENERIMAAN HONORARIUM',
-        colSpan: 6,
-        styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
-      },
-      {
-        content: formatRupiah(totalBruto, false),
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-      {
-        content: totalPph > 0 ? formatRupiah(totalPph, false) : '-',
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-      {
-        content: formatRupiah(totalNetto, false),
-        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-      },
-      { content: '', styles: { fillColor: [241, 245, 249] } },
-    ]);
-
-    autoTable(doc, {
-      startY: yAfterKop + 6.5,
-      margin: { left: 14, right: 14, bottom: 10 },
-      head: [
-        [
-          'No.',
-          'Nama Penerima',
-          'Jabatan / Tugas',
-          'Gol.',
-          'Volume',
-          'Satuan (Rp)',
-          'Jumlah Bruto (Rp)',
-          'PPh 21 (Rp)',
-          'Diterima Netto (Rp)',
-          'Tanda Tangan',
-        ],
-      ],
-      body: bodyRows,
-      theme: 'grid',
-      styles: {
-        fontSize: 7.8,
-        cellPadding: 1.7,
-        textColor: [15, 23, 42],
-        lineColor: [148, 163, 184],
-        lineWidth: 0.2,
-      },
-      headStyles: {
-        fillColor: [30, 58, 138],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { cellWidth: 9, halign: 'center' },
-        1: { cellWidth: 41 },
-        2: { cellWidth: 34 },
-        3: { cellWidth: 20, halign: 'center' },
-        4: { cellWidth: 35 },
-        5: { cellWidth: 22, halign: 'right' },
-        6: { cellWidth: 25, halign: 'right' },
-        7: { cellWidth: 20, halign: 'right' },
-        8: { cellWidth: 26, halign: 'right' },
-        9: { cellWidth: 37 },
-      },
-    });
-
-    const matchingTx = transactions.find(
-      (t) =>
-        t.jenis === 'pengeluaran' &&
-        t.budgetItemId === grp.item?.id &&
-        t.triwulan === grp.tw &&
-        (!grp.bulan || (t.bulanKewajiban || t.tanggal.slice(0, 7)) === grp.bulan)
-    );
-    const signDate = matchingTx
-      ? formatTanggalIndo(matchingTx.tanggal)
-      : getReportDateForFilter(school, grp.tw);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const finalY = (doc as any).lastAutoTable?.finalY || 130;
-    drawSignatureBlock(doc, school, finalY, signDate, 7);
+    renderSingleHonorGroupPage(doc, school, grp, transactions);
   });
 }
 
@@ -994,26 +1064,7 @@ export function exportCompleteLpjBundlePdf(
   doc.addPage('a4', 'landscape');
   appendRkasSection(doc, school, budgetItems);
 
-  doc.addPage('a4', 'landscape');
-  appendBkuSection(doc, school, transactions, twFilter);
-
-  const relevantHonor = honorRecipients.filter(
-    (h) => twFilter === 'all' || h.triwulan === twFilter
-  );
-  if (relevantHonor.length > 0) {
-    doc.addPage('a4', 'landscape');
-    appendHonorTablesSection(
-      doc,
-      school,
-      budgetItems,
-      honorRecipients,
-      'all',
-      twFilter,
-      'all',
-      transactions
-    );
-  }
-
+  const monthlyLedgers = buildMonthlyBkuLedgers(transactions, school.tahunAnggaran, twFilter);
   const relevantExpenses = buildKwitansiVouchers(
     transactions,
     budgetItems,
@@ -1021,18 +1072,56 @@ export function exportCompleteLpjBundlePdf(
     honorReceiptMode
   ).filter((t) => twFilter === 'all' || t.triwulan === twFilter);
 
-  relevantExpenses.forEach((tx, idx) => {
-    if (idx % 2 === 0) {
-      doc.addPage('a4', 'portrait');
+  const allHonorGroups = buildHonorGroups(
+    budgetItems,
+    honorRecipients,
+    'all',
+    twFilter,
+    'all'
+  );
+
+  const renderedVoucherIds = new Set<string>();
+  const renderedHonorKeys = new Set<string>();
+
+  // Susunan berurutan per bulan: BKU Bulan X -> Kwitansi Bulan X -> Tanda Terima Honor Bulan X
+  monthlyLedgers.forEach((month) => {
+    doc.addPage('a4', 'landscape');
+    renderSingleBkuMonthPage(doc, school, month);
+
+    const monthVouchers = relevantExpenses.filter(
+      (v) => v.tanggal.slice(0, 7) === month.yearMonth
+    );
+    if (monthVouchers.length > 0) {
+      monthVouchers.forEach((v) => renderedVoucherIds.add(v.id));
+      appendKwitansiPages(doc, school, monthVouchers, transactions, true);
     }
-    const topY = idx % 2 === 0 ? 14 : 154;
-    drawSingleKwitansi(doc, school, tx, topY, transactions);
-    if (idx % 2 === 0 && idx + 1 < relevantExpenses.length) {
-      doc.setDrawColor(148, 163, 184);
-      doc.setLineDashPattern([2, 2], 0);
-      doc.line(10, 148, 200, 148);
-      doc.setLineDashPattern([], 0);
+
+    const monthHonorGroups = allHonorGroups.filter((grp) => {
+      const matchingTx = findMatchingExpenseForHonorGroup(grp, transactions);
+      const honorBookMonth = matchingTx
+        ? matchingTx.tanggal.slice(0, 7)
+        : grp.bulan || '';
+      return honorBookMonth === month.yearMonth;
+    });
+    if (monthHonorGroups.length > 0) {
+      monthHonorGroups.forEach((grp) => {
+        renderedHonorKeys.add(grp.key);
+        doc.addPage('a4', 'landscape');
+        renderSingleHonorGroupPage(doc, school, grp, transactions);
+      });
     }
+  });
+
+  // Pengaman jika ada kwitansi atau daftar honor di luar rentang 12 bulan standar tahun anggaran
+  const remainingVouchers = relevantExpenses.filter((v) => !renderedVoucherIds.has(v.id));
+  if (remainingVouchers.length > 0) {
+    appendKwitansiPages(doc, school, remainingVouchers, transactions, true);
+  }
+
+  const remainingHonors = allHonorGroups.filter((grp) => !renderedHonorKeys.has(grp.key));
+  remainingHonors.forEach((grp) => {
+    doc.addPage('a4', 'landscape');
+    renderSingleHonorGroupPage(doc, school, grp, transactions);
   });
 
   const suffix = twFilter === 'all' ? 'Lengkap_TW1-4' : `TW${twFilter}`;

@@ -436,7 +436,7 @@ export const RingkasanDashboard: React.FC<RingkasanDashboardProps> = ({
               Pusat Cetak & Ekspor Dokumen LPJ Siap Tanda Tangan
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Seluruh dokumen PDF mengikuti tata naskah resmi pertanggungjawaban BOS lengkap dengan kop satuan pendidikan, terbilang otomatis, dan kolom tanda tangan pejabat.
+              Bundel PDF lengkap disusun berurutan per bulan (BKU, Kwitansi, dan Tanda Terima Honorarium setiap bulan) lengkap dengan kop satuan pendidikan, terbilang otomatis, dan tanda tangan pejabat.
             </p>
           </div>
           <button

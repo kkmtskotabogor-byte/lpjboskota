@@ -1344,8 +1344,13 @@ export default function App() {
                 setSelectedKwitansiTxId(txId);
                 setActiveModule('kwitansi');
               }}
-              onExportBkuPdf={() =>
-                exportBkuPdf(workspace.school, workspace.transactions, twFilter)
+              onExportBkuPdf={(monthFilter) =>
+                exportBkuPdf(
+                  workspace.school,
+                  workspace.transactions,
+                  twFilter,
+                  monthFilter || 'all'
+                )
               }
             />
           )}

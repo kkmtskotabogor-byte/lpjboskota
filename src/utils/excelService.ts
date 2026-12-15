@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { BkuTransaction, BudgetItem, HonorRecipient, SchoolProfile } from '../types/lpj';
 import { formatBulanTahunIndo, parseIndonesianNumber } from './formatters';
+import { buildMonthlyBkuLedgers } from './bkuMonthly';
 
 export interface ExcelParseResult {
   items: BudgetItem[];
@@ -246,10 +247,9 @@ export function exportBudgetTemplateExcel(
   ];
   XLSX.utils.book_append_sheet(wb, wsAnggaran, 'Anggaran BOS');
 
-  const sortedTx = [...transactions].sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  let saldo = 0;
+  const monthlyLedgers = buildMonthlyBkuLedgers(transactions, school.tahunAnggaran, 'all');
   const bkuRows: (string | number)[][] = [
-    [`BUKU KAS UMUM (BKU) — ${school.namaSekolah.toUpperCase()} (TA ${school.tahunAnggaran})`],
+    [`BUKU KAS UMUM (BKU) PER BULAN — ${school.namaSekolah.toUpperCase()} (TA ${school.tahunAnggaran})`],
     [
       'No.',
       'Tanggal',
@@ -264,21 +264,75 @@ export function exportBudgetTemplateExcel(
     ],
   ];
 
-  sortedTx.forEach((tx, idx) => {
-    const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
-    const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
-    saldo += masuk - keluar;
+  monthlyLedgers.forEach((month) => {
     bkuRows.push([
-      idx + 1,
-      tx.tanggal,
-      `TW ${tx.triwulan}`,
-      tx.noBukti,
-      tx.kodeRekening,
-      tx.uraian,
-      tx.penerima,
-      masuk,
-      keluar,
-      saldo,
+      '',
+      '',
+      `TW ${month.triwulan}`,
+      month.isNihil ? 'NIHIL' : '',
+      '',
+      `BULAN ${month.bulanLabel.toUpperCase()}${month.isNihil ? ' (NIHIL)' : ''}`,
+      '',
+      '',
+      '',
+      '',
+    ]);
+    bkuRows.push([
+      '-',
+      '-',
+      `TW ${month.triwulan}`,
+      '-',
+      '-',
+      `Saldo Awal Bulan ${month.namaBulan}`,
+      '-',
+      month.saldoAwal > 0 ? month.saldoAwal : 0,
+      0,
+      month.saldoAwal,
+    ]);
+
+    if (month.isNihil) {
+      bkuRows.push([
+        '-',
+        '-',
+        `TW ${month.triwulan}`,
+        'NIHIL',
+        '-',
+        `NIHIL — Tidak ada penerimaan maupun pengeluaran pada bulan ${month.bulanLabel}`,
+        '-',
+        'NIHIL',
+        'NIHIL',
+        month.saldoAkhir,
+      ]);
+    } else {
+      month.rows.forEach((tx, idx) => {
+        const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
+        const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
+        bkuRows.push([
+          idx + 1,
+          tx.tanggal,
+          `TW ${tx.triwulan}`,
+          tx.noBukti,
+          tx.kodeRekening,
+          tx.uraian,
+          tx.penerima,
+          masuk,
+          keluar,
+          tx.saldoSetelah,
+        ]);
+      });
+    }
+
+    bkuRows.push([
+      '',
+      '',
+      `TW ${month.triwulan}`,
+      '',
+      '',
+      `JUMLAH BKU BULAN ${month.bulanLabel.toUpperCase()}${month.isNihil ? ' (NIHIL)' : ''}`,
+      '',
+      month.isNihil && month.saldoAwal === 0 ? 'NIHIL' : month.saldoAwal + month.totalMasuk,
+      month.isNihil ? 'NIHIL' : month.totalKeluar,
+      month.saldoAkhir,
     ]);
   });
 

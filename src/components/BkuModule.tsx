@@ -23,6 +23,8 @@ import {
   isKwitansiLunasBayar,
 } from '../utils/formatters';
 
+import { buildMonthlyBkuLedgers } from '../utils/bkuMonthly';
+
 interface BkuModuleProps {
   school: SchoolProfile;
   budgetItems: BudgetItem[];
@@ -36,7 +38,7 @@ interface BkuModuleProps {
     targetTws?: Triwulan[]
   ) => void;
   onOpenKwitansiForTx: (txId: string) => void;
-  onExportBkuPdf: () => void;
+  onExportBkuPdf: (monthFilter?: string | 'all') => void;
 }
 
 export const BkuModule: React.FC<BkuModuleProps> = ({
@@ -53,6 +55,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [jenisFilter, setJenisFilter] = useState<'all' | 'penerimaan' | 'pengeluaran'>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string | 'all'>('all');
   const [editingTx, setEditingTx] = useState<BkuTransaction | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [disbSavedNotice, setDisbSavedNotice] = useState(false);
@@ -98,68 +101,69 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
     statusLunasBayar: 'auto',
   });
 
-  const sortedAll = useMemo(() => {
-    return [...transactions].sort((a, b) => {
-      const cmp = a.tanggal.localeCompare(b.tanggal);
-      if (cmp !== 0) return cmp;
-      if (a.jenis === b.jenis) return 0;
-      return a.jenis === 'penerimaan' ? -1 : 1;
-    });
-  }, [transactions]);
+  const monthlyLedgers = useMemo(
+    () => buildMonthlyBkuLedgers(transactions, school.tahunAnggaran, twFilter),
+    [transactions, school.tahunAnggaran, twFilter]
+  );
 
-  const openingBalance = useMemo(() => {
-    if (twFilter === 'all') return 0;
-    return sortedAll
-      .filter((t) => t.triwulan < twFilter)
-      .reduce((acc, t) => acc + (t.jenis === 'penerimaan' ? t.nominal : -t.nominal), 0);
-  }, [sortedAll, twFilter]);
+  useEffect(() => {
+    if (
+      selectedMonth !== 'all' &&
+      !monthlyLedgers.some((m) => m.yearMonth === selectedMonth)
+    ) {
+      setSelectedMonth('all');
+    }
+  }, [monthlyLedgers, selectedMonth]);
 
-  const periodLedgerRows = useMemo(() => {
-    const base =
-      twFilter === 'all' ? sortedAll : sortedAll.filter((t) => t.triwulan === twFilter);
-    let running = openingBalance;
-    return base.map((tx) => {
-      running += tx.jenis === 'penerimaan' ? tx.nominal : -tx.nominal;
-      return {
-        ...tx,
-        saldoSetelah: running,
-      };
-    });
-  }, [sortedAll, twFilter, openingBalance]);
+  const activeLedgers = useMemo(() => {
+    if (selectedMonth === 'all') return monthlyLedgers;
+    return monthlyLedgers.filter((m) => m.yearMonth === selectedMonth);
+  }, [monthlyLedgers, selectedMonth]);
 
-  const visibleRows = useMemo(() => {
-    return periodLedgerRows.filter((row) => {
-      if (jenisFilter !== 'all' && row.jenis !== jenisFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          row.uraian.toLowerCase().includes(q) ||
-          row.noBukti.toLowerCase().includes(q) ||
-          row.penerima.toLowerCase().includes(q) ||
-          row.kodeRekening.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [periodLedgerRows, jenisFilter, searchQuery]);
+  const isFilteredView = jenisFilter !== 'all' || searchQuery.trim().length > 0;
 
-  const totalMasuk = periodLedgerRows
-    .filter((r) => r.jenis === 'penerimaan')
-    .reduce((s, r) => s + r.nominal, 0);
-  const totalKeluar = periodLedgerRows
-    .filter((r) => r.jenis === 'pengeluaran')
-    .reduce((s, r) => s + r.nominal, 0);
-  const saldoAkhir = openingBalance + totalMasuk - totalKeluar;
+  const filteredLedgers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeLedgers
+      .map((ledger) => {
+        const rows = ledger.rows.filter((row) => {
+          if (jenisFilter !== 'all' && row.jenis !== jenisFilter) return false;
+          if (q) {
+            return (
+              row.uraian.toLowerCase().includes(q) ||
+              row.noBukti.toLowerCase().includes(q) ||
+              row.penerima.toLowerCase().includes(q) ||
+              row.kodeRekening.toLowerCase().includes(q)
+            );
+          }
+          return true;
+        });
+        return { ...ledger, visibleRows: rows };
+      })
+      .filter((ledger) => !isFilteredView || ledger.visibleRows.length > 0);
+  }, [activeLedgers, jenisFilter, searchQuery, isFilteredView]);
+
+  const openingBalance = activeLedgers[0]?.saldoAwal ?? 0;
+  const totalMasuk = activeLedgers.reduce((s, m) => s + m.totalMasuk, 0);
+  const totalKeluar = activeLedgers.reduce((s, m) => s + m.totalKeluar, 0);
+  const saldoAkhir =
+    activeLedgers.length > 0
+      ? activeLedgers[activeLedgers.length - 1].saldoAkhir
+      : openingBalance;
+  const totalTxInPeriod = activeLedgers.reduce((s, m) => s + m.rows.length, 0);
 
   const openNewForm = () => {
     const tw: Triwulan = twFilter === 'all' ? 1 : twFilter;
-    const monthStr = String(tw * 3).padStart(2, '0');
+    const monthStr =
+      selectedMonth !== 'all'
+        ? selectedMonth.split('-')[1] || String(tw * 3).padStart(2, '0')
+        : String(tw * 3).padStart(2, '0');
     const yearStr = school.tahunAnggaran || '2026';
     setEditingTx(null);
     setFormState({
       tanggal: `${yearStr}-${monthStr}-25`,
       triwulan: tw,
-      noBukti: `BKU-TW${tw}-${String(periodLedgerRows.length + 1).padStart(3, '0')}`,
+      noBukti: `BKU-TW${tw}-${String(totalTxInPeriod + 1).padStart(3, '0')}`,
       kodeRekening: budgetItems[0]?.kodeRekening || '5.1.02.02.01.0000',
       uraian: budgetItems[0] ? `Pembayaran ${budgetItems[0].uraian} — Triwulan ${tw}` : '',
       jenis: 'pengeluaran',
@@ -246,10 +250,10 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">
-            Buku Kas Umum (BKU) Dana BOS
+            Buku Kas Umum (BKU) Dana BOS — Per Bulan
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            Pencatatan kronologis penerimaan dan pengeluaran kas beserta saldo berjalan dan tautan langsung ke Kwitansi SPJ.
+            Pencatatan kronologis penerimaan dan pengeluaran kas per bulan lengkap dengan status NIHIL untuk bulan tanpa mutasi dan tautan langsung ke Kwitansi SPJ.
           </p>
         </div>
 
@@ -265,11 +269,13 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
 
           <button
             type="button"
-            onClick={onExportBkuPdf}
+            onClick={() => onExportBkuPdf(selectedMonth)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
           >
             <FileText className="w-3.5 h-3.5" />
-            Ekspor PDF Buku Kas Umum
+            {selectedMonth === 'all'
+              ? 'Ekspor PDF BKU Per Bulan'
+              : `Ekspor PDF BKU ${formatBulanTahunIndo(selectedMonth)}`}
           </button>
         </div>
       </div>
@@ -636,7 +642,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
         </form>
       )}
 
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             {(['all', 1, 2, 3, 4] as TriwulanFilter[]).map((tw) => (
@@ -654,6 +660,20 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
               </button>
             ))}
           </div>
+
+          <select
+            aria-label="Filter Bulan BKU"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+          >
+            <option value="all">Semua Bulan ({monthlyLedgers.length} Bulan)</option>
+            {monthlyLedgers.map((m) => (
+              <option key={m.yearMonth} value={m.yearMonth}>
+                {m.bulanLabel} {m.isNihil ? '— NIHIL' : `(${m.rows.length} trx)`}
+              </option>
+            ))}
+          </select>
 
           <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             {(
@@ -679,7 +699,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
           </div>
         </div>
 
-        <div className="relative w-full md:w-72">
+        <div className="relative w-full lg:w-72">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -691,147 +711,250 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
         </div>
       </div>
 
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                <th className="py-3 px-3 text-center font-semibold w-10">No.</th>
-                <th className="py-3 px-3 text-left font-semibold whitespace-nowrap">Tanggal</th>
-                <th className="py-3 px-3 text-left font-semibold whitespace-nowrap">No. Bukti</th>
-                <th className="py-3 px-3 text-left font-semibold whitespace-nowrap">Kode Rek.</th>
-                <th className="py-3 px-4 text-left font-semibold min-w-[260px]">Uraian Transaksi</th>
-                <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Penerimaan (Rp)</th>
-                <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Pengeluaran (Rp)</th>
-                <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Saldo (Rp)</th>
-                <th className="py-3 px-3 text-center font-semibold w-28">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {twFilter !== 'all' && jenisFilter === 'all' && !searchQuery && (
-                <tr className="bg-slate-50/80 font-medium text-slate-700">
-                  <td className="py-2.5 px-3 text-center">-</td>
-                  <td className="py-2.5 px-3 font-mono">-</td>
-                  <td className="py-2.5 px-3 font-mono">-</td>
-                  <td className="py-2.5 px-3 font-mono">-</td>
-                  <td className="py-2.5 px-4">Saldo Awal Pindahan Triwulan {twFilter}</td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                    {formatRupiah(openingBalance, false)}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">-</td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
-                    {formatRupiah(openingBalance, false)}
-                  </td>
-                  <td className="py-2.5 px-3" />
-                </tr>
-              )}
+      {filteredLedgers.length === 0 ? (
+        <section className="bg-white border border-slate-200 rounded-xl py-12 px-6 text-center text-xs text-slate-500">
+          Tidak ada transaksi BKU yang sesuai filter pencarian.
+        </section>
+      ) : (
+        <div className="space-y-5">
+          {filteredLedgers.map((month) => (
+            <section
+              key={month.yearMonth}
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Buku Kas Umum — {month.bulanLabel}
+                  </h2>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Triwulan {month.triwulan}
+                  </span>
+                  {month.isNihil ? (
+                    <span className="px-2 py-0.5 text-[11px] font-bold tracking-wide text-amber-900 bg-amber-100 border border-amber-300 rounded">
+                      NIHIL
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      · {month.rows.length} transaksi
+                    </span>
+                  )}
+                </div>
 
-              {visibleRows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-500">
-                    Tidak ada transaksi BKU yang sesuai filter pencarian.
-                  </td>
-                </tr>
-              ) : (
-                visibleRows.map((row, idx) => (
-                  <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-2.5 px-3 text-center text-slate-500 font-mono tabular-nums">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {row.tanggal}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
-                      {row.noBukti}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
-                      {row.kodeRekening}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <div className="font-medium text-slate-900">{row.uraian}</div>
-                      <div className="text-[11px] text-slate-500">
-                        TW {row.triwulan} · {row.penerima}
-                        {row.jenis === 'pengeluaran' && (
-                          <>
-                            {' · '}
-                            {isKwitansiLunasBayar(row, school, transactions) ? (
-                              <span className="font-medium text-blue-900">
-                                Rapel {formatBulanTahunIndo(row.bulanKewajiban) || ''} (Lunas Bayar)
-                              </span>
-                            ) : (
-                              <span>Tanpa Lunas Bayar</span>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-800 font-medium">
-                      {row.jenis === 'penerimaan' ? formatRupiah(row.nominal, false) : '-'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 font-medium">
-                      {row.jenis === 'pengeluaran' ? formatRupiah(row.nominal, false) : '-'}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                        row.saldoSetelah < 0 ? 'text-red-700' : 'text-slate-900'
-                      }`}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-600">
+                  <span>
+                    Awal:{' '}
+                    <strong className="text-slate-900">{formatRupiah(month.saldoAwal)}</strong>
+                  </span>
+                  <span>
+                    Masuk:{' '}
+                    <strong className="text-emerald-800">
+                      {month.totalMasuk === 0 ? 'NIHIL' : formatRupiah(month.totalMasuk)}
+                    </strong>
+                  </span>
+                  <span>
+                    Keluar:{' '}
+                    <strong className="text-slate-900">
+                      {month.totalKeluar === 0 ? 'NIHIL' : formatRupiah(month.totalKeluar)}
+                    </strong>
+                  </span>
+                  <span>
+                    Akhir:{' '}
+                    <strong
+                      className={month.saldoAkhir < 0 ? 'text-red-700' : 'text-blue-900'}
                     >
-                      {formatRupiah(row.saldoSetelah, false)}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center justify-center gap-1">
-                        {row.jenis === 'pengeluaran' && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenKwitansiForTx(row.id)}
-                            title="Lihat & Cetak Kwitansi"
-                            className="p-1.5 text-blue-900 hover:bg-blue-50 rounded"
+                      {formatRupiah(month.saldoAkhir)}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onExportBkuPdf(month.yearMonth)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 font-sans text-[11px] font-medium text-blue-900 bg-white border border-blue-200 rounded-md hover:bg-blue-50 transition-colors"
+                  >
+                    <FileText className="w-3 h-3" />
+                    PDF Bulan Ini
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                      <th className="py-2.5 px-3 text-center font-semibold w-10">No.</th>
+                      <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">
+                        Tanggal
+                      </th>
+                      <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">
+                        No. Bukti
+                      </th>
+                      <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">
+                        Kode Rek.
+                      </th>
+                      <th className="py-2.5 px-4 text-left font-semibold min-w-[260px]">
+                        Uraian Transaksi
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
+                        Penerimaan (Rp)
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
+                        Pengeluaran (Rp)
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
+                        Saldo (Rp)
+                      </th>
+                      <th className="py-2.5 px-3 text-center font-semibold w-28">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {!isFilteredView && (
+                      <tr className="bg-slate-50/80 font-medium text-slate-700">
+                        <td className="py-2.5 px-3 text-center">-</td>
+                        <td className="py-2.5 px-3 font-mono">-</td>
+                        <td className="py-2.5 px-3 font-mono">-</td>
+                        <td className="py-2.5 px-3 font-mono">-</td>
+                        <td className="py-2.5 px-4">Saldo Awal Bulan {month.namaBulan}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {month.saldoAwal > 0 ? formatRupiah(month.saldoAwal, false) : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">-</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                          {formatRupiah(month.saldoAwal, false)}
+                        </td>
+                        <td className="py-2.5 px-3" />
+                      </tr>
+                    )}
+
+                    {month.isNihil && !isFilteredView ? (
+                      <tr className="bg-amber-50/40">
+                        <td className="py-4 px-3 text-center text-slate-400 font-mono">-</td>
+                        <td className="py-4 px-3 text-slate-400 font-mono">-</td>
+                        <td className="py-4 px-3 font-mono font-bold text-amber-800">NIHIL</td>
+                        <td className="py-4 px-3 text-slate-400 font-mono">-</td>
+                        <td className="py-4 px-4 font-semibold text-slate-700">
+                          NIHIL — Tidak ada penerimaan maupun pengeluaran pada bulan{' '}
+                          {month.bulanLabel}
+                        </td>
+                        <td className="py-4 px-3 text-right font-mono font-semibold text-slate-500">
+                          NIHIL
+                        </td>
+                        <td className="py-4 px-3 text-right font-mono font-semibold text-slate-500">
+                          NIHIL
+                        </td>
+                        <td className="py-4 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          {formatRupiah(month.saldoAkhir, false)}
+                        </td>
+                        <td className="py-4 px-3 text-center text-slate-400">-</td>
+                      </tr>
+                    ) : (
+                      month.visibleRows.map((row, idx) => (
+                        <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-2.5 px-3 text-center text-slate-500 font-mono tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {row.tanggal}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
+                            {row.noBukti}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                            {row.kodeRekening}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{row.uraian}</div>
+                            <div className="text-[11px] text-slate-500">
+                              TW {row.triwulan} · {row.penerima}
+                              {row.jenis === 'pengeluaran' && (
+                                <>
+                                  {' · '}
+                                  {isKwitansiLunasBayar(row, school, transactions) ? (
+                                    <span className="font-medium text-blue-900">
+                                      Rapel {formatBulanTahunIndo(row.bulanKewajiban) || ''} (Lunas
+                                      Bayar)
+                                    </span>
+                                  ) : (
+                                    <span>Tanpa Lunas Bayar</span>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-800 font-medium">
+                            {row.jenis === 'penerimaan' ? formatRupiah(row.nominal, false) : '-'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 font-medium">
+                            {row.jenis === 'pengeluaran' ? formatRupiah(row.nominal, false) : '-'}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                              row.saldoSetelah < 0 ? 'text-red-700' : 'text-slate-900'
+                            }`}
                           >
-                            <Receipt className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openEditForm(row)}
-                          title="Sunting Transaksi"
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteTransaction(row.id)}
-                          title="Hapus Transaksi"
-                          className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-100 border-t-2 border-slate-300 font-semibold text-slate-900">
-                <td colSpan={5} className="py-3 px-4">
-                  JUMLAH PERIODE ({twFilter === 'all' ? 'TAHUN PENUH' : `TRIWULAN ${twFilter}`})
-                </td>
-                <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-800">
-                  {formatRupiah(totalMasuk + openingBalance, false)}
-                </td>
-                <td className="py-3 px-3 text-right font-mono tabular-nums">
-                  {formatRupiah(totalKeluar, false)}
-                </td>
-                <td className="py-3 px-3 text-right font-mono tabular-nums text-blue-900">
-                  {formatRupiah(saldoAkhir, false)}
-                </td>
-                <td className="py-3 px-3" />
-              </tr>
-            </tfoot>
-          </table>
+                            {formatRupiah(row.saldoSetelah, false)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center justify-center gap-1">
+                              {row.jenis === 'pengeluaran' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenKwitansiForTx(row.id)}
+                                  title="Lihat & Cetak Kwitansi"
+                                  className="p-1.5 text-blue-900 hover:bg-blue-50 rounded"
+                                >
+                                  <Receipt className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditForm(row)}
+                                title="Sunting Transaksi"
+                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTransaction(row.id)}
+                                title="Hapus Transaksi"
+                                className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {!isFilteredView && (
+                    <tfoot>
+                      <tr className="bg-slate-100 border-t-2 border-slate-300 font-semibold text-slate-900">
+                        <td colSpan={5} className="py-2.5 px-4">
+                          JUMLAH BKU BULAN {month.bulanLabel.toUpperCase()}
+                          {month.isNihil ? ' (NIHIL)' : ''}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-800">
+                          {month.isNihil && month.saldoAwal === 0
+                            ? 'NIHIL'
+                            : formatRupiah(month.totalMasuk + month.saldoAwal, false)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {month.isNihil ? 'NIHIL' : formatRupiah(month.totalKeluar, false)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-900">
+                          {formatRupiah(month.saldoAkhir, false)}
+                        </td>
+                        <td className="py-2.5 px-3" />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </section>
+          ))}
         </div>
-      </section>
+      )}
     </div>
   );
 };

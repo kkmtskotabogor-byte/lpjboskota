@@ -18,6 +18,7 @@ import {
   terbilangRupiah,
 } from './formatters';
 import { buildKwitansiVouchers } from './kwitansiBuilder';
+import { buildMonthlyBkuLedgers } from './bkuMonthly';
 
 function getReportDateForFilter(school: SchoolProfile, tw: TriwulanFilter): string {
   if (tw === 1) return formatTanggalIndo(school.tanggalLaporanTw1);
@@ -287,163 +288,186 @@ function appendBkuSection(
   doc: jsPDF,
   school: SchoolProfile,
   transactions: BkuTransaction[],
-  twFilter: TriwulanFilter
+  twFilter: TriwulanFilter,
+  monthFilter: string | 'all' = 'all'
 ): void {
-  const yAfterKop = drawKopSurat(doc, school, 13);
-  const pageWidth = doc.internal.pageSize.getWidth();
+  const allLedgers = buildMonthlyBkuLedgers(transactions, school.tahunAnggaran, twFilter);
+  const targetLedgers =
+    monthFilter === 'all'
+      ? allLedgers
+      : allLedgers.filter((m) => m.yearMonth === monthFilter);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('BUKU KAS UMUM (BKU) DANA BOS', pageWidth / 2, yAfterKop, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(
-    `Periode: ${getTriwulanLabel(twFilter)}  —  Tahun Anggaran ${school.tahunAnggaran}`,
-    pageWidth / 2,
-    yAfterKop + 4.5,
-    { align: 'center' }
-  );
+  targetLedgers.forEach((month, mIdx) => {
+    if (mIdx > 0) {
+      doc.addPage('a4', 'landscape');
+    }
 
-  const sortedAll = [...transactions].sort((a, b) => {
-    const cmp = a.tanggal.localeCompare(b.tanggal);
-    if (cmp !== 0) return cmp;
-    if (a.jenis === b.jenis) return 0;
-    return a.jenis === 'penerimaan' ? -1 : 1;
-  });
+    const yAfterKop = drawKopSurat(doc, school, 13);
+    const pageWidth = doc.internal.pageSize.getWidth();
 
-  let openingBalance = 0;
-  if (twFilter !== 'all') {
-    sortedAll.forEach((tx) => {
-      if (tx.triwulan < twFilter) {
-        openingBalance += tx.jenis === 'penerimaan' ? tx.nominal : -tx.nominal;
-      }
-    });
-  }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text(
+      `BUKU KAS UMUM (BKU) DANA BOS — BULAN ${month.bulanLabel.toUpperCase()}${
+        month.isNihil ? ' (NIHIL)' : ''
+      }`,
+      pageWidth / 2,
+      yAfterKop,
+      { align: 'center' }
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(
+      `Bulan: ${month.bulanLabel} (${getTriwulanLabel(month.triwulan)})  —  Tahun Anggaran ${school.tahunAnggaran}`,
+      pageWidth / 2,
+      yAfterKop + 4.5,
+      { align: 'center' }
+    );
 
-  const filteredTx =
-    twFilter === 'all' ? sortedAll : sortedAll.filter((tx) => tx.triwulan === twFilter);
-
-  let runningBalance = openingBalance;
-  let totalIn = 0;
-  let totalOut = 0;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const bodyRows: any[] = [];
-  if (twFilter !== 'all') {
-    bodyRows.push([
-      '-',
-      '-',
-      '-',
-      '-',
-      { content: `Saldo Awal Triwulan ${twFilter}`, styles: { fontStyle: 'bold' } },
-      formatRupiah(openingBalance, false),
-      '-',
-      { content: formatRupiah(openingBalance, false), styles: { fontStyle: 'bold' } },
-    ]);
-  }
-
-  filteredTx.forEach((tx, idx) => {
-    const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
-    const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
-    totalIn += masuk;
-    totalOut += keluar;
-    runningBalance += masuk - keluar;
-
-    bodyRows.push([
-      idx + 1,
-      tx.tanggal,
-      tx.kodeRekening,
-      tx.noBukti,
-      tx.uraian,
-      masuk > 0 ? formatRupiah(masuk, false) : '-',
-      keluar > 0 ? formatRupiah(keluar, false) : '-',
-      formatRupiah(runningBalance, false),
-    ]);
-  });
-
-  bodyRows.push([
-    {
-      content: 'JUMLAH PENERIMAAN / PENGELUARAN / SALDO AKHIR',
-      colSpan: 5,
-      styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
-    },
-    {
-      content: formatRupiah(totalIn + openingBalance, false),
-      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-    },
-    {
-      content: formatRupiah(totalOut, false),
-      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-    },
-    {
-      content: formatRupiah(runningBalance, false),
-      styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
-    },
-  ]);
-
-  autoTable(doc, {
-    startY: yAfterKop + 8,
-    head: [
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bodyRows: any[] = [
       [
-        'No.',
-        'Tanggal',
-        'Kode Rekening',
-        'No. Bukti',
-        'Uraian Transaksi',
-        'Penerimaan (Rp)',
-        'Pengeluaran (Rp)',
-        'Saldo (Rp)',
+        '-',
+        '-',
+        '-',
+        '-',
+        { content: `Saldo Awal Bulan ${month.namaBulan}`, styles: { fontStyle: 'bold' } },
+        month.saldoAwal > 0 ? formatRupiah(month.saldoAwal, false) : '-',
+        '-',
+        { content: formatRupiah(month.saldoAwal, false), styles: { fontStyle: 'bold' } },
       ],
-    ],
-    body: bodyRows,
-    theme: 'grid',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2,
-      textColor: [15, 23, 42],
-      lineColor: [148, 163, 184],
-      lineWidth: 0.2,
-    },
-    headStyles: {
-      fillColor: [30, 58, 138],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      halign: 'center',
-    },
-    columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 22, halign: 'center' },
-      2: { cellWidth: 28, halign: 'center' },
-      3: { cellWidth: 26, halign: 'center' },
-      4: { cellWidth: 96 },
-      5: { cellWidth: 28, halign: 'right' },
-      6: { cellWidth: 28, halign: 'right' },
-      7: { cellWidth: 28, halign: 'right' },
-    },
+    ];
+
+    if (month.isNihil) {
+      bodyRows.push([
+        '-',
+        '-',
+        '-',
+        { content: 'NIHIL', styles: { fontStyle: 'bold', textColor: [146, 64, 14] } },
+        {
+          content: `NIHIL — Tidak ada penerimaan maupun pengeluaran pada bulan ${month.bulanLabel}`,
+          styles: { fontStyle: 'bolditalic', textColor: [71, 85, 105] },
+        },
+        { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
+        { content: 'NIHIL', styles: { fontStyle: 'bold', halign: 'right' } },
+        { content: formatRupiah(month.saldoAkhir, false), styles: { fontStyle: 'bold' } },
+      ]);
+    } else {
+      month.rows.forEach((tx, idx) => {
+        const masuk = tx.jenis === 'penerimaan' ? tx.nominal : 0;
+        const keluar = tx.jenis === 'pengeluaran' ? tx.nominal : 0;
+
+        bodyRows.push([
+          idx + 1,
+          tx.tanggal,
+          tx.kodeRekening,
+          tx.noBukti,
+          tx.uraian,
+          masuk > 0 ? formatRupiah(masuk, false) : '-',
+          keluar > 0 ? formatRupiah(keluar, false) : '-',
+          formatRupiah(tx.saldoSetelah, false),
+        ]);
+      });
+    }
+
+    bodyRows.push([
+      {
+        content: `JUMLAH BKU BULAN ${month.bulanLabel.toUpperCase()}${
+          month.isNihil ? ' (NIHIL)' : ''
+        }`,
+        colSpan: 5,
+        styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
+      },
+      {
+        content:
+          month.isNihil && month.saldoAwal === 0
+            ? 'NIHIL'
+            : formatRupiah(month.totalMasuk + month.saldoAwal, false),
+        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+      },
+      {
+        content: month.isNihil ? 'NIHIL' : formatRupiah(month.totalKeluar, false),
+        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+      },
+      {
+        content: formatRupiah(month.saldoAkhir, false),
+        styles: { fontStyle: 'bold', halign: 'right', fillColor: [241, 245, 249] },
+      },
+    ]);
+
+    autoTable(doc, {
+      startY: yAfterKop + 8,
+      head: [
+        [
+          'No.',
+          'Tanggal',
+          'Kode Rekening',
+          'No. Bukti',
+          'Uraian Transaksi',
+          'Penerimaan (Rp)',
+          'Pengeluaran (Rp)',
+          'Saldo (Rp)',
+        ],
+      ],
+      body: bodyRows,
+      theme: 'grid',
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+        textColor: [15, 23, 42],
+        lineColor: [148, 163, 184],
+        lineWidth: 0.2,
+      },
+      headStyles: {
+        fillColor: [30, 58, 138],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 22, halign: 'center' },
+        2: { cellWidth: 28, halign: 'center' },
+        3: { cellWidth: 26, halign: 'center' },
+        4: { cellWidth: 96 },
+        5: { cellWidth: 28, halign: 'right' },
+        6: { cellWidth: 28, halign: 'right' },
+        7: { cellWidth: 28, halign: 'right' },
+      },
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const finalY = (doc as any).lastAutoTable?.finalY || 130;
+    const closeTextY = finalY + 7;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const closeText = month.isNihil
+      ? `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum berstatus NIHIL (tidak ada mutasi penerimaan maupun pengeluaran) dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`
+      : `Pada akhir bulan ${month.bulanLabel} Buku Kas Umum ditutup dengan keadaan saldo sebesar ${formatRupiah(month.saldoAkhir)} (${terbilangRupiah(month.saldoAkhir)}).`;
+    doc.text(closeText, 14, closeTextY);
+
+    const closingIso =
+      month.monthNumber === 12 && school.tanggalLaporanTw4
+        ? school.tanggalLaporanTw4
+        : month.endOfMonthIso;
+    drawSignatureBlock(doc, school, closeTextY + 8, formatTanggalIndo(closingIso));
   });
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const finalY = (doc as any).lastAutoTable?.finalY || 130;
-  const closeTextY = finalY + 7;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(
-    `Pada hari ini Buku Kas Umum ditutup dengan keadaan saldo sebesar ${formatRupiah(runningBalance)} (${terbilangRupiah(runningBalance)}).`,
-    14,
-    closeTextY
-  );
-
-  drawSignatureBlock(doc, school, closeTextY + 8, getReportDateForFilter(school, twFilter));
 }
 
 export function exportBkuPdf(
   school: SchoolProfile,
   transactions: BkuTransaction[],
-  twFilter: TriwulanFilter
+  twFilter: TriwulanFilter,
+  monthFilter: string | 'all' = 'all'
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  appendBkuSection(doc, school, transactions, twFilter);
-  const suffix = twFilter === 'all' ? 'TW1-4' : `TW${twFilter}`;
+  appendBkuSection(doc, school, transactions, twFilter, monthFilter);
+  const suffix =
+    monthFilter !== 'all'
+      ? monthFilter
+      : twFilter === 'all'
+      ? 'Per_Bulan_TW1-4'
+      : `Per_Bulan_TW${twFilter}`;
   doc.save(`BKU_Dana_BOS_${suffix}_${school.tahunAnggaran}.pdf`);
 }
 

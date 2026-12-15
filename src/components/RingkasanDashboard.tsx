@@ -469,7 +469,7 @@ export const RingkasanDashboard: React.FC<RingkasanDashboardProps> = ({
           >
             <div className="min-w-0">
               <div className="text-xs font-semibold text-slate-900 truncate">Buku Kas Umum (BKU)</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Beserta penutupan kas</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Per bulan &amp; penutupan kas</div>
             </div>
             <FileText className="w-4 h-4 text-slate-500 shrink-0" />
           </button>

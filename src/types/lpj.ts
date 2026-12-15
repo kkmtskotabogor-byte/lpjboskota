@@ -128,7 +128,22 @@ export interface ValidationIssue {
       | 'sync_bku_from_item'
       | 'sync_honor_from_item'
       | 'remove_zero_item'
-      | 'rapel_tx_after_disbursement';
+      | 'rapel_tx_after_disbursement'
+      | 'move_tx_to_saturday'
+      | 'move_tx_to_monday';
+    payloadId: string;
+  };
+  secondaryFixAction?: {
+    label: string;
+    type:
+      | 'sync_jumlah_to_tw'
+      | 'fix_keterangan_ekskul'
+      | 'sync_bku_from_item'
+      | 'sync_honor_from_item'
+      | 'remove_zero_item'
+      | 'rapel_tx_after_disbursement'
+      | 'move_tx_to_saturday'
+      | 'move_tx_to_monday';
     payloadId: string;
   };
 }

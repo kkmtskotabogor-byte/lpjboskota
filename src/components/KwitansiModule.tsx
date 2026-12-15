@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileText, Printer, Search, Users } from 'lucide-react';
+import { AlertTriangle, Download, FileText, Printer, Search, Users } from 'lucide-react';
 import {
   BkuTransaction,
   BudgetItem,
@@ -14,7 +14,9 @@ import {
   formatRupiah,
   formatTanggalIndo,
   getDisbursementDateForTw,
+  getSaturdayAndMondayForSunday,
   isKwitansiLunasBayar,
+  isSundayIso,
   terbilangRupiah,
 } from '../utils/formatters';
 import { buildKwitansiVouchers } from '../utils/kwitansiBuilder';
@@ -56,6 +58,10 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
   onExportBatchKwitansiPdf,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [pendingSundayDate, setPendingSundayDate] = useState<{
+    txId: string;
+    date: string;
+  } | null>(null);
 
   const allExpandedVouchers = useMemo(() => {
     return buildKwitansiVouchers(
@@ -482,9 +488,27 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     </label>
                     <input
                       type="date"
-                      value={parentTx.tanggal}
-                      onChange={(e) => handleParentFieldChange('tanggal', e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                      value={
+                        pendingSundayDate?.txId === parentTx.id
+                          ? pendingSundayDate.date
+                          : parentTx.tanggal
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (isSundayIso(val)) {
+                          setPendingSundayDate({ txId: parentTx.id, date: val });
+                          return;
+                        }
+                        setPendingSundayDate(null);
+                        handleParentFieldChange('tanggal', val);
+                      }}
+                      className={`w-full px-3 py-2 text-xs font-mono border rounded-lg ${
+                        (pendingSundayDate?.txId === parentTx.id &&
+                          isSundayIso(pendingSundayDate.date)) ||
+                        isSundayIso(parentTx.tanggal)
+                          ? 'border-red-500 bg-red-50 text-red-900'
+                          : 'border-slate-300'
+                      }`}
                     />
                   </div>
                   <div>
@@ -515,6 +539,55 @@ export const KwitansiModule: React.FC<KwitansiModuleProps> = ({
                     />
                   </div>
                 </div>
+
+                {(() => {
+                  const warnSundayDate =
+                    pendingSundayDate?.txId === parentTx.id &&
+                    isSundayIso(pendingSundayDate.date)
+                      ? pendingSundayDate.date
+                      : isSundayIso(parentTx.tanggal)
+                      ? parentTx.tanggal
+                      : null;
+                  if (!warnSundayDate) return null;
+                  const pair = getSaturdayAndMondayForSunday(warnSundayDate);
+                  return (
+                    <div className="bg-red-50 border border-red-300 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-2 text-xs text-red-950">
+                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold">
+                            Tanggal {formatTanggalIndo(warnSundayDate)} adalah Hari Minggu (Tidak Diperbolehkan)
+                          </div>
+                          <p className="text-[11px] text-red-800 mt-0.5">
+                            Pilih hari Sabtu atau Senin agar tanggal kwitansi dan BKU valid.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingSundayDate(null);
+                            handleParentFieldChange('tanggal', pair.saturday);
+                          }}
+                          className="px-3 py-1.5 text-[11px] font-semibold text-white bg-blue-900 rounded-md hover:bg-blue-800 whitespace-nowrap"
+                        >
+                          Pindah ke Sabtu ({formatTanggalIndo(pair.saturday)})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingSundayDate(null);
+                            handleParentFieldChange('tanggal', pair.monday);
+                          }}
+                          className="px-3 py-1.5 text-[11px] font-semibold text-blue-900 bg-white border border-blue-300 rounded-md hover:bg-blue-50 whitespace-nowrap"
+                        >
+                          Pindah ke Senin ({formatTanggalIndo(pair.monday)})
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>

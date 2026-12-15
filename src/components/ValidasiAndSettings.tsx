@@ -18,6 +18,11 @@ import {
   ValidationIssue,
   ValidationSeverity,
 } from '../types/lpj';
+import {
+  formatTanggalIndo,
+  getSaturdayAndMondayForSunday,
+  isSundayIso,
+} from '../utils/formatters';
 
 interface ValidasiModuleProps {
   issues: ValidationIssue[];
@@ -148,7 +153,7 @@ export const ValidasiModule: React.FC<ValidasiModuleProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0 pl-8 md:pl-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 pl-8 md:pl-0">
               {issue.fixAction && (
                 <button
                   type="button"
@@ -157,6 +162,21 @@ export const ValidasiModule: React.FC<ValidasiModuleProps> = ({
                 >
                   <Wrench className="w-3.5 h-3.5" />
                   {issue.fixAction.label}
+                </button>
+              )}
+              {issue.secondaryFixAction && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onApplyFix({
+                      ...issue,
+                      fixAction: issue.secondaryFixAction,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  {issue.secondaryFixAction.label}
                 </button>
               )}
 
@@ -212,6 +232,7 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
 }) => {
   const [draft, setDraft] = useState<SchoolProfile>(school);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [sundayDisbError, setSundayDisbError] = useState<string | null>(null);
   const [logoStatus, setLogoStatus] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -318,6 +339,21 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const sundayDisb = (
+      [
+        { label: 'Dana Masuk TW 1', val: draft.tanggalPencairanTw1 },
+        { label: 'Dana Masuk TW 2', val: draft.tanggalPencairanTw2 },
+        { label: 'Dana Masuk TW 3', val: draft.tanggalPencairanTw3 },
+        { label: 'Dana Masuk TW 4', val: draft.tanggalPencairanTw4 },
+      ] as const
+    ).find((f) => isSundayIso(f.val));
+    if (sundayDisb) {
+      setSundayDisbError(
+        `${sundayDisb.label} (${formatTanggalIndo(sundayDisb.val)}) jatuh pada Hari Minggu. Pindahkan ke hari Sabtu atau Senin terlebih dahulu.`
+      );
+      return;
+    }
+    setSundayDisbError(null);
     onUpdateSchool(draft);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
@@ -765,59 +801,69 @@ export const PengaturanSekolahModule: React.FC<PengaturanSekolahProps> = ({
           <h3 className="text-xs font-semibold text-slate-900">
             Jadwal Pencairan Dana Masuk Rekening BOS (Untuk Aturan Rapel &amp; Lunas Bayar Kwitansi)
           </h3>
+          {sundayDisbError && (
+            <div className="bg-red-50 border border-red-300 rounded-lg px-3.5 py-2.5 text-xs text-red-900">
+              {sundayDisbError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Dana Masuk TW 1
-              </label>
-              <input
-                type="date"
-                value={draft.tanggalPencairanTw1}
-                onChange={(e) =>
-                  setDraft({ ...draft, tanggalPencairanTw1: e.target.value })
-                }
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Dana Masuk TW 2
-              </label>
-              <input
-                type="date"
-                value={draft.tanggalPencairanTw2}
-                onChange={(e) =>
-                  setDraft({ ...draft, tanggalPencairanTw2: e.target.value })
-                }
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Dana Masuk TW 3
-              </label>
-              <input
-                type="date"
-                value={draft.tanggalPencairanTw3}
-                onChange={(e) =>
-                  setDraft({ ...draft, tanggalPencairanTw3: e.target.value })
-                }
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Dana Masuk TW 4
-              </label>
-              <input
-                type="date"
-                value={draft.tanggalPencairanTw4}
-                onChange={(e) =>
-                  setDraft({ ...draft, tanggalPencairanTw4: e.target.value })
-                }
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
+            {(
+              [
+                { key: 'tanggalPencairanTw1', label: 'Dana Masuk TW 1' },
+                { key: 'tanggalPencairanTw2', label: 'Dana Masuk TW 2' },
+                { key: 'tanggalPencairanTw3', label: 'Dana Masuk TW 3' },
+                { key: 'tanggalPencairanTw4', label: 'Dana Masuk TW 4' },
+              ] as const
+            ).map((field) => {
+              const val = draft[field.key];
+              const isSun = isSundayIso(val);
+              const pair = isSun ? getSaturdayAndMondayForSunday(val) : null;
+              return (
+                <div key={field.key} className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    {field.label}
+                  </label>
+                  <input
+                    type="date"
+                    value={val}
+                    onChange={(e) => {
+                      setSundayDisbError(null);
+                      setDraft({ ...draft, [field.key]: e.target.value });
+                    }}
+                    className={`w-full px-3 py-2 text-xs font-mono border rounded-lg ${
+                      isSun ? 'border-red-500 bg-red-50 text-red-900' : 'border-slate-300'
+                    }`}
+                  />
+                  {isSun && pair && (
+                    <div className="bg-red-50 border border-red-200 rounded-md p-2 space-y-1 text-[10px] text-red-900">
+                      <div className="font-semibold">Hari Minggu — pindah ke:</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSundayDisbError(null);
+                            setDraft({ ...draft, [field.key]: pair.saturday });
+                          }}
+                          className="px-2 py-1 font-semibold text-white bg-blue-900 rounded hover:bg-blue-800"
+                        >
+                          Sabtu ({pair.saturday.slice(8)}/{pair.saturday.slice(5, 7)})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSundayDisbError(null);
+                            setDraft({ ...draft, [field.key]: pair.monday });
+                          }}
+                          className="px-2 py-1 font-semibold text-blue-900 bg-white border border-blue-300 rounded hover:bg-blue-50"
+                        >
+                          Senin ({pair.monday.slice(8)}/{pair.monday.slice(5, 7)})
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 

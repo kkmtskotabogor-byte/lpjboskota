@@ -199,3 +199,82 @@ export function addDaysIso(isoDate: string, days: number): string {
   const day = String(d.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+
+export const HARI_INDO = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+];
+
+export function isValidIsoDate(isoDate?: string): boolean {
+  return Boolean(isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate));
+}
+
+export function getUtcDayOfWeek(isoDate?: string): number | null {
+  if (!isValidIsoDate(isoDate)) return null;
+  const parts = isoDate!.split('-').map(Number);
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.getUTCDay();
+}
+
+export function isSundayIso(isoDate?: string): boolean {
+  return getUtcDayOfWeek(isoDate) === 0;
+}
+
+export function getDayNameIndo(isoDate?: string): string {
+  const day = getUtcDayOfWeek(isoDate);
+  if (day === null) return '';
+  return HARI_INDO[day] || '';
+}
+
+export function getSaturdayAndMondayForSunday(isoDate: string): {
+  saturday: string;
+  monday: string;
+} {
+  return {
+    saturday: addDaysIso(isoDate, -1),
+    monday: addDaysIso(isoDate, 1),
+  };
+}
+
+export function avoidSundayForBku(
+  isoDate: string,
+  options?: {
+    minDateIso?: string;
+    preferDirection?: 'monday' | 'saturday';
+    keepSameMonth?: boolean;
+  }
+): string {
+  if (!isSundayIso(isoDate)) return isoDate;
+  const { saturday, monday } = getSaturdayAndMondayForSunday(isoDate);
+  const minDateIso = options?.minDateIso;
+  const keepSameMonth = options?.keepSameMonth;
+  const preferDirection = options?.preferDirection || 'monday';
+
+  const origYm = isoDate.slice(0, 7);
+  const satValid =
+    (!minDateIso || saturday >= minDateIso) &&
+    (!keepSameMonth || saturday.slice(0, 7) === origYm);
+  const monValid =
+    (!minDateIso || monday >= minDateIso) &&
+    (!keepSameMonth || monday.slice(0, 7) === origYm);
+
+  if (preferDirection === 'saturday') {
+    if (satValid) return saturday;
+    if (monValid) return monday;
+  } else {
+    if (monValid) return monday;
+    if (satValid) return saturday;
+  }
+
+  if (minDateIso && saturday < minDateIso) {
+    return monday;
+  }
+  return preferDirection === 'saturday' ? saturday : monday;
+}
+

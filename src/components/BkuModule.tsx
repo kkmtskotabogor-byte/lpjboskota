@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarClock,
+  CheckCircle2,
   FileText,
   Pencil,
   Plus,
@@ -17,10 +19,14 @@ import {
   TriwulanFilter,
 } from '../types/lpj';
 import {
+  avoidSundayForBku,
   formatBulanTahunIndo,
   formatRupiah,
+  formatTanggalIndo,
   getDisbursementDateForTw,
+  getSaturdayAndMondayForSunday,
   isKwitansiLunasBayar,
+  isSundayIso,
 } from '../utils/formatters';
 
 import { buildMonthlyBkuLedgers } from '../utils/bkuMonthly';
@@ -33,6 +39,7 @@ interface BkuModuleProps {
   onChangeTwFilter: (tw: TriwulanFilter) => void;
   onSaveTransaction: (tx: BkuTransaction) => void;
   onDeleteTransaction: (id: string) => void;
+  onMoveSundayTransactions: (target: 'saturday' | 'monday', txIds?: string[]) => void;
   onUpdateDisbursementDatesAndResync: (
     nextSchool: SchoolProfile,
     targetTws?: Triwulan[]
@@ -49,6 +56,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
   onChangeTwFilter,
   onSaveTransaction,
   onDeleteTransaction,
+  onMoveSundayTransactions,
   onUpdateDisbursementDatesAndResync,
   onOpenKwitansiForTx,
   onExportBkuPdf,
@@ -59,6 +67,8 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
   const [editingTx, setEditingTx] = useState<BkuTransaction | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [disbSavedNotice, setDisbSavedNotice] = useState(false);
+  const [formSundayError, setFormSundayError] = useState<string | null>(null);
+  const [sundayMovedNotice, setSundayMovedNotice] = useState<string | null>(null);
 
   const [disbDraft, setDisbDraft] = useState({
     tanggalPencairanTw1: school.tanggalPencairanTw1,
@@ -152,6 +162,27 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
       : openingBalance;
   const totalTxInPeriod = activeLedgers.reduce((s, m) => s + m.rows.length, 0);
 
+  const sundayTransactions = useMemo(
+    () => transactions.filter((t) => isSundayIso(t.tanggal)),
+    [transactions]
+  );
+
+  const triggerMoveSunday = (target: 'saturday' | 'monday', txIds?: string[]) => {
+    const count = txIds ? txIds.length : sundayTransactions.length;
+    onMoveSundayTransactions(target, txIds);
+    if (txIds && editingTx && txIds.includes(editingTx.id) && isSundayIso(formState.tanggal)) {
+      const { saturday, monday } = getSaturdayAndMondayForSunday(formState.tanggal);
+      const nextDate = target === 'saturday' ? saturday : monday;
+      setFormState((prev) => ({ ...prev, tanggal: nextDate }));
+      setFormSundayError(null);
+    }
+    const dayLabel = target === 'saturday' ? 'Sabtu' : 'Senin';
+    setSundayMovedNotice(
+      `${count} transaksi hari Minggu berhasil dipindahkan ke hari ${dayLabel}.`
+    );
+    setTimeout(() => setSundayMovedNotice(null), 4000);
+  };
+
   const openNewForm = () => {
     const tw: Triwulan = twFilter === 'all' ? 1 : twFilter;
     const monthStr =
@@ -159,9 +190,14 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
         ? selectedMonth.split('-')[1] || String(tw * 3).padStart(2, '0')
         : String(tw * 3).padStart(2, '0');
     const yearStr = school.tahunAnggaran || '2026';
+    const safeDefaultDate = avoidSundayForBku(`${yearStr}-${monthStr}-25`, {
+      keepSameMonth: true,
+      preferDirection: 'monday',
+    });
     setEditingTx(null);
+    setFormSundayError(null);
     setFormState({
-      tanggal: `${yearStr}-${monthStr}-25`,
+      tanggal: safeDefaultDate,
       triwulan: tw,
       noBukti: `BKU-TW${tw}-${String(totalTxInPeriod + 1).padStart(3, '0')}`,
       kodeRekening: budgetItems[0]?.kodeRekening || '5.1.02.02.01.0000',
@@ -185,9 +221,11 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
     if (isFormOpen && editingTx?.id === tx.id) {
       setIsFormOpen(false);
       setEditingTx(null);
+      setFormSundayError(null);
       return;
     }
     setEditingTx(tx);
+    setFormSundayError(null);
     setFormState({
       tanggal: tx.tanggal,
       triwulan: tx.triwulan,
@@ -211,6 +249,12 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSundayIso(formState.tanggal)) {
+      setFormSundayError(
+        `Tanggal ${formatTanggalIndo(formState.tanggal)} jatuh pada Hari Minggu dan tidak diperbolehkan. Silakan pindah ke hari Sabtu atau Senin terlebih dahulu.`
+      );
+      return;
+    }
     if (!formState.uraian.trim() || formState.nominal <= 0) return;
     const disbDate = getDisbursementDateForTw(formState.triwulan, school, transactions);
     const disbYm = disbDate.slice(0, 7);
@@ -228,6 +272,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
       statusLunasBayar:
         formState.jenis === 'pengeluaran' ? formState.statusLunasBayar || 'auto' : undefined,
     });
+    setFormSundayError(null);
     setIsFormOpen(false);
     setEditingTx(null);
   };
@@ -250,110 +295,163 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
     return { item, paguTw, sisa: paguTw - usedOther };
   }, [formState.jenis, formState.budgetItemId, formState.triwulan, budgetItems, transactions, editingTx]);
 
-  const renderTransactionForm = (isInline: boolean) => (
-    <form
-      onSubmit={handleSubmit}
-      className={`bg-white border border-blue-300 rounded-xl p-4 sm:p-5 space-y-4 ${
-        isInline ? 'shadow-xs' : ''
-      }`}
-    >
-      <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-        <h2 className="text-sm font-semibold text-slate-900">
-          {editingTx
-            ? `Sunting Transaksi ${editingTx.noBukti}`
-            : 'Catat Transaksi Buku Kas Umum'}
-        </h2>
-        <button
-          type="button"
-          onClick={() => {
-            setIsFormOpen(false);
-            setEditingTx(null);
-          }}
-          className="text-xs text-slate-500 hover:text-slate-800"
-        >
-          Tutup
-        </button>
-      </div>
+  const renderTransactionForm = (isInline: boolean) => {
+    const isFormSunday = isSundayIso(formState.tanggal);
+    const formSundayPair = isFormSunday
+      ? getSaturdayAndMondayForSunday(formState.tanggal)
+      : null;
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Jenis Transaksi
-          </label>
-          <select
-            value={formState.jenis}
-            onChange={(e) =>
-              setFormState({
-                ...formState,
-                jenis: e.target.value as 'penerimaan' | 'pengeluaran',
-              })
-            }
-            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+    return (
+      <form
+        onSubmit={handleSubmit}
+        className={`bg-white border border-blue-300 rounded-xl p-4 sm:p-5 space-y-4 ${
+          isInline ? 'shadow-xs' : ''
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+          <h2 className="text-sm font-semibold text-slate-900">
+            {editingTx
+              ? `Sunting Transaksi ${editingTx.noBukti}`
+              : 'Catat Transaksi Buku Kas Umum'}
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              setIsFormOpen(false);
+              setEditingTx(null);
+              setFormSundayError(null);
+            }}
+            className="text-xs text-slate-500 hover:text-slate-800"
           >
-            <option value="pengeluaran">Pengeluaran (Belanja)</option>
-            <option value="penerimaan">Penerimaan (Dana Masuk)</option>
-          </select>
+            Tutup
+          </button>
         </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Triwulan</label>
-          <select
-            value={formState.triwulan}
-            onChange={(e) =>
-              setFormState({
-                ...formState,
-                triwulan: Number(e.target.value) as Triwulan,
-              })
-            }
-            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-          >
-            <option value={1}>Triwulan 1 (Jan–Mar)</option>
-            <option value={2}>Triwulan 2 (Apr–Jun)</option>
-            <option value={3}>Triwulan 3 (Jul–Sep)</option>
-            <option value={4}>Triwulan 4 (Okt–Des)</option>
-          </select>
-        </div>
+        {(isFormSunday || formSundayError) && formSundayPair && (
+          <div className="bg-red-50 border border-red-300 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              <div className="text-xs text-red-950 space-y-0.5">
+                <div className="font-semibold">
+                  Tanggal {formatTanggalIndo(formState.tanggal)} adalah Hari Minggu (Tidak Diperbolehkan)
+                </div>
+                <p className="text-[11px] text-red-800">
+                  {formSundayError ||
+                    'Transaksi BKU tidak diperbolehkan pada hari Minggu. Pindahkan ke hari Sabtu atau Senin agar dapat disimpan.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setFormState({ ...formState, tanggal: formSundayPair.saturday });
+                  setFormSundayError(null);
+                }}
+                className="px-3 py-1.5 text-[11px] font-semibold text-white bg-blue-900 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
+              >
+                Pindah ke Sabtu ({formatTanggalIndo(formSundayPair.saturday)})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormState({ ...formState, tanggal: formSundayPair.monday });
+                  setFormSundayError(null);
+                }}
+                className="px-3 py-1.5 text-[11px] font-semibold text-blue-900 bg-white border border-blue-300 rounded-md hover:bg-blue-50 transition-colors whitespace-nowrap"
+              >
+                Pindah ke Senin ({formatTanggalIndo(formSundayPair.monday)})
+              </button>
+            </div>
+          </div>
+        )}
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Tanggal Buku / Pembayaran
-          </label>
-          <input
-            type="date"
-            value={formState.tanggal}
-            onChange={(e) => setFormState({ ...formState, tanggal: e.target.value })}
-            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-            required
-          />
-        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Jenis Transaksi
+            </label>
+            <select
+              value={formState.jenis}
+              onChange={(e) =>
+                setFormState({
+                  ...formState,
+                  jenis: e.target.value as 'penerimaan' | 'pengeluaran',
+                })
+              }
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="pengeluaran">Pengeluaran (Belanja)</option>
+              <option value="penerimaan">Penerimaan (Dana Masuk)</option>
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Nomor Bukti / Kwitansi
-          </label>
-          <input
-            type="text"
-            value={formState.noBukti}
-            onChange={(e) => setFormState({ ...formState, noBukti: e.target.value })}
-            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-            required
-          />
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Triwulan</label>
+            <select
+              value={formState.triwulan}
+              onChange={(e) =>
+                setFormState({
+                  ...formState,
+                  triwulan: Number(e.target.value) as Triwulan,
+                })
+              }
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value={1}>Triwulan 1 (Jan–Mar)</option>
+              <option value={2}>Triwulan 2 (Apr–Jun)</option>
+              <option value={3}>Triwulan 3 (Jul–Sep)</option>
+              <option value={4}>Triwulan 4 (Okt–Des)</option>
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
-          <input
-            type="number"
-            min={1}
-            value={formState.nominal}
-            onChange={(e) =>
-              setFormState({ ...formState, nominal: Number(e.target.value) || 0 })
-            }
-            className="w-full px-3 py-2 text-xs font-mono font-semibold tabular-nums border border-slate-300 rounded-lg"
-            required
-          />
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Tanggal Buku / Pembayaran
+            </label>
+            <input
+              type="date"
+              value={formState.tanggal}
+              onChange={(e) => {
+                setFormState({ ...formState, tanggal: e.target.value });
+                setFormSundayError(null);
+              }}
+              className={`w-full px-3 py-2 text-xs font-mono border rounded-lg ${
+                isFormSunday
+                  ? 'border-red-500 bg-red-50 text-red-900'
+                  : 'border-slate-300'
+              }`}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nomor Bukti / Kwitansi
+            </label>
+            <input
+              type="text"
+              value={formState.noBukti}
+              onChange={(e) => setFormState({ ...formState, noBukti: e.target.value })}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
+            <input
+              type="number"
+              min={1}
+              value={formState.nominal}
+              onChange={(e) =>
+                setFormState({ ...formState, nominal: Number(e.target.value) || 0 })
+              }
+              className="w-full px-3 py-2 text-xs font-mono font-semibold tabular-nums border border-slate-300 rounded-lg"
+              required
+            />
+          </div>
         </div>
-      </div>
 
       {formState.jenis === 'pengeluaran' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -512,6 +610,7 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
           onClick={() => {
             setIsFormOpen(false);
             setEditingTx(null);
+            setFormSundayError(null);
           }}
           className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
         >
@@ -519,13 +618,15 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
         </button>
         <button
           type="submit"
-          className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+          disabled={isFormSunday}
+          className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {editingTx ? 'Simpan Perubahan' : 'Simpan ke Buku Kas Umum'}
         </button>
       </div>
     </form>
-  );
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -561,6 +662,67 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
           </button>
         </div>
       </div>
+
+      {sundayMovedNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-900">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            {sundayMovedNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSundayMovedNotice(null)}
+            className="text-emerald-800 hover:text-emerald-950 font-medium"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {sundayTransactions.length > 0 && (
+        <section className="bg-red-50 border border-red-300 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-xs sm:text-sm font-semibold text-red-950">
+                  Peringatan: Ditemukan {sundayTransactions.length} Transaksi pada Hari Minggu (Tidak Diperbolehkan)
+                </h2>
+                <p className="text-[11px] text-red-900 leading-relaxed">
+                  Transaksi BKU tidak diperbolehkan pada hari Minggu. Perbaiki sekaligus atau per baris dengan memindahkan tanggal ke hari Sabtu sebelum Minggu atau Senin sesudah Minggu:
+                </p>
+                <div className="pt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-red-900">
+                  {sundayTransactions.slice(0, 6).map((tx) => (
+                    <span key={tx.id}>
+                      • {tx.noBukti} ({formatTanggalIndo(tx.tanggal)})
+                    </span>
+                  ))}
+                  {sundayTransactions.length > 6 && (
+                    <span>• +{sundayTransactions.length - 6} transaksi lainnya</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => triggerMoveSunday('saturday')}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+              >
+                Pindahkan Semua ke Hari Sabtu
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerMoveSunday('monday')}
+                className="px-3.5 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-lg hover:bg-blue-50 transition-colors whitespace-nowrap"
+              >
+                Pindahkan Semua ke Hari Senin
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
         <div className="p-4">
@@ -639,31 +801,89 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
               { tw: 3 as Triwulan, key: 'tanggalPencairanTw3', label: 'Dana Masuk TW 3' },
               { tw: 4 as Triwulan, key: 'tanggalPencairanTw4', label: 'Dana Masuk TW 4' },
             ] as const
-          ).map((field) => (
-            <div key={field.key}>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                {field.label}
-              </label>
-              <input
-                type="date"
-                value={disbDraft[field.key]}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const nextDraft = { ...disbDraft, [field.key]: val };
-                  setDisbDraft(nextDraft);
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-                    onUpdateDisbursementDatesAndResync(
-                      { ...school, ...nextDraft },
-                      [field.tw]
-                    );
-                    setDisbSavedNotice(true);
-                    setTimeout(() => setDisbSavedNotice(false), 3000);
-                  }
-                }}
-                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50/50"
-              />
-            </div>
-          ))}
+          ).map((field) => {
+            const isDisbSunday = isSundayIso(disbDraft[field.key]);
+            const disbPair = isDisbSunday
+              ? getSaturdayAndMondayForSunday(disbDraft[field.key])
+              : null;
+
+            return (
+              <div key={field.key} className="space-y-1.5">
+                <label className="block text-[11px] font-medium text-slate-600">
+                  {field.label}
+                </label>
+                <input
+                  type="date"
+                  value={disbDraft[field.key]}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const nextDraft = { ...disbDraft, [field.key]: val };
+                    setDisbDraft(nextDraft);
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(val) && !isSundayIso(val)) {
+                      onUpdateDisbursementDatesAndResync(
+                        { ...school, ...nextDraft },
+                        [field.tw]
+                      );
+                      setDisbSavedNotice(true);
+                      setTimeout(() => setDisbSavedNotice(false), 3000);
+                    }
+                  }}
+                  className={`w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg ${
+                    isDisbSunday
+                      ? 'border-red-500 bg-red-50 text-red-900'
+                      : 'border-slate-300 bg-slate-50/50'
+                  }`}
+                />
+                {isDisbSunday && disbPair && (
+                  <div className="bg-red-50 border border-red-200 rounded-md p-2 space-y-1.5 text-[10px] text-red-900">
+                    <div className="font-semibold">
+                      Hari Minggu tidak diperbolehkan. Pindah ke:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDraft = {
+                            ...disbDraft,
+                            [field.key]: disbPair.saturday,
+                          };
+                          setDisbDraft(nextDraft);
+                          onUpdateDisbursementDatesAndResync(
+                            { ...school, ...nextDraft },
+                            [field.tw]
+                          );
+                          setDisbSavedNotice(true);
+                          setTimeout(() => setDisbSavedNotice(false), 3000);
+                        }}
+                        className="px-2 py-1 font-semibold text-white bg-blue-900 rounded hover:bg-blue-800"
+                      >
+                        Sabtu ({disbPair.saturday.slice(8)}/{disbPair.saturday.slice(5, 7)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDraft = {
+                            ...disbDraft,
+                            [field.key]: disbPair.monday,
+                          };
+                          setDisbDraft(nextDraft);
+                          onUpdateDisbursementDatesAndResync(
+                            { ...school, ...nextDraft },
+                            [field.tw]
+                          );
+                          setDisbSavedNotice(true);
+                          setTimeout(() => setDisbSavedNotice(false), 3000);
+                        }}
+                        className="px-2 py-1 font-semibold text-blue-900 bg-white border border-blue-300 rounded hover:bg-blue-50"
+                      >
+                        Senin ({disbPair.monday.slice(8)}/{disbPair.monday.slice(5, 7)})
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -876,11 +1096,18 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
                     ) : (
                       month.visibleRows.map((row, idx) => {
                         const isEditingRow = isFormOpen && editingTx?.id === row.id;
+                        const rowIsSunday = isSundayIso(row.tanggal);
+                        const rowSundayPair = rowIsSunday
+                          ? getSaturdayAndMondayForSunday(row.tanggal)
+                          : null;
+
                         return (
                           <React.Fragment key={row.id}>
                             <tr
                               className={
-                                isEditingRow
+                                rowIsSunday
+                                  ? 'bg-red-50/70 transition-colors'
+                                  : isEditingRow
                                   ? 'bg-blue-50/50 transition-colors'
                                   : 'hover:bg-slate-50/70 transition-colors'
                               }
@@ -889,7 +1116,14 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
                                 {idx + 1}
                               </td>
                               <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                                {row.tanggal}
+                                <span className={rowIsSunday ? 'font-bold text-red-700' : ''}>
+                                  {row.tanggal}
+                                </span>
+                                {rowIsSunday && (
+                                  <div className="font-sans text-[10px] font-semibold text-red-700 mt-0.5">
+                                    Hari Minggu
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
                                 {row.noBukti}
@@ -915,6 +1149,27 @@ export const BkuModule: React.FC<BkuModuleProps> = ({
                                     </>
                                   )}
                                 </div>
+                                {rowIsSunday && rowSundayPair && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <span className="font-semibold text-red-800">
+                                      Tidak boleh hari Minggu — pindah ke:
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerMoveSunday('saturday', [row.id])}
+                                      className="px-2 py-0.5 font-semibold text-white bg-blue-900 rounded hover:bg-blue-800 transition-colors"
+                                    >
+                                      Sabtu ({formatTanggalIndo(rowSundayPair.saturday)})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerMoveSunday('monday', [row.id])}
+                                      className="px-2 py-0.5 font-semibold text-blue-900 bg-white border border-blue-300 rounded hover:bg-blue-50 transition-colors"
+                                    >
+                                      Senin ({formatTanggalIndo(rowSundayPair.monday)})
+                                    </button>
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-800 font-medium">
                                 {row.jenis === 'penerimaan' ? formatRupiah(row.nominal, false) : '-'}

@@ -10,7 +10,9 @@ import {
   formatRupiah,
   formatTanggalIndo,
   getDisbursementDateForTw,
+  getSaturdayAndMondayForSunday,
   isKwitansiLunasBayar,
+  isSundayIso,
 } from './formatters';
 
 function isHonorItem(item: BudgetItem): boolean {
@@ -251,6 +253,43 @@ export function runAutomaticValidation(
       });
     }
   });
+
+  let sundayTxCount = 0;
+  transactions.forEach((tx) => {
+    if (isSundayIso(tx.tanggal)) {
+      sundayTxCount += 1;
+      const { saturday, monday } = getSaturdayAndMondayForSunday(tx.tanggal);
+      issues.push({
+        id: `val-sunday-${tx.id}`,
+        severity: 'error',
+        module: 'bku',
+        triwulan: tx.triwulan,
+        title: `Transaksi pada Hari Minggu: ${tx.noBukti}`,
+        detail: `Transaksi "${tx.uraian}" bertanggal Minggu, ${formatTanggalIndo(tx.tanggal)} (${tx.tanggal}). Transaksi BKU tidak diperbolehkan pada hari Minggu; pindahkan ke hari Sabtu (${formatTanggalIndo(saturday)}) atau Senin (${formatTanggalIndo(monday)}).`,
+        relatedId: tx.id,
+        fixAction: {
+          label: `Pindah ke Sabtu (${formatTanggalIndo(saturday)})`,
+          type: 'move_tx_to_saturday',
+          payloadId: tx.id,
+        },
+        secondaryFixAction: {
+          label: `Pindah ke Senin (${formatTanggalIndo(monday)})`,
+          type: 'move_tx_to_monday',
+          payloadId: tx.id,
+        },
+      });
+    }
+  });
+
+  if (sundayTxCount === 0 && transactions.length > 0) {
+    issues.push({
+      id: 'val-bku-no-sunday',
+      severity: 'valid',
+      module: 'bku',
+      title: 'Seluruh Tanggal Transaksi BKU Bebas Hari Minggu',
+      detail: `Tidak ditemukan transaksi penerimaan maupun pengeluaran pada hari Minggu di seluruh ${transactions.length} catatan BKU.`,
+    });
+  }
 
   let kwitansiIncomplete = false;
   pengeluaranTx.forEach((tx) => {

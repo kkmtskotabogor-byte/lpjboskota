@@ -80,10 +80,13 @@ import {
 import { exportBudgetTemplateExcel } from './utils/excelService';
 import {
   addDaysIso,
+  avoidSundayForBku,
   formatBulanTahunIndo,
   formatRupiah,
   formatTanggalIndo,
   getDisbursementDateForTw,
+  getSaturdayAndMondayForSunday,
+  isSundayIso,
 } from './utils/formatters';
 import { RingkasanDashboard } from './components/RingkasanDashboard';
 import { AnggaranModule } from './components/AnggaranModule';
@@ -528,6 +531,22 @@ export default function App() {
     nextSchool: SchoolProfile,
     targetTws?: Triwulan[]
   ) => {
+    const sanitizedSchool: SchoolProfile = {
+      ...nextSchool,
+      tanggalPencairanTw1: avoidSundayForBku(nextSchool.tanggalPencairanTw1, {
+        preferDirection: 'monday',
+      }),
+      tanggalPencairanTw2: avoidSundayForBku(nextSchool.tanggalPencairanTw2, {
+        preferDirection: 'monday',
+      }),
+      tanggalPencairanTw3: avoidSundayForBku(nextSchool.tanggalPencairanTw3, {
+        preferDirection: 'monday',
+      }),
+      tanggalPencairanTw4: avoidSundayForBku(nextSchool.tanggalPencairanTw4, {
+        preferDirection: 'monday',
+      }),
+    };
+
     commitWorkspaceChange(
       (prev) => {
         const changedTws =
@@ -536,20 +555,20 @@ export default function App() {
             : ([1, 2, 3, 4] as Triwulan[]).filter(
                 (tw) =>
                   prev.school[`tanggalPencairanTw${tw}`] !==
-                  nextSchool[`tanggalPencairanTw${tw}`]
+                  sanitizedSchool[`tanggalPencairanTw${tw}`]
               );
         const effectiveTws =
           changedTws.length > 0 ? changedTws : ([1, 2, 3, 4] as Triwulan[]);
         const rescheduled = rescheduleTransactionsForDisbursement(
           prev.transactions,
           prev.budgetItems,
-          nextSchool,
+          sanitizedSchool,
           prev.honorRecipients,
           effectiveTws
         );
         return {
           ...prev,
-          school: nextSchool,
+          school: sanitizedSchool,
           transactions: rescheduled.transactions,
           honorRecipients: rescheduled.honorRecipients,
         };
@@ -620,6 +639,9 @@ export default function App() {
   };
 
   const handleSaveTransaction = (tx: BkuTransaction) => {
+    if (isSundayIso(tx.tanggal)) {
+      return;
+    }
     const isIncomeResync =
       tx.jenis === 'penerimaan' && /^\d{4}-\d{2}-\d{2}$/.test(tx.tanggal);
     commitWorkspaceChange(
@@ -669,6 +691,72 @@ export default function App() {
           knownCloudIdsRef.current.transactionIds.add(docId);
         }
       }
+    );
+  };
+
+  const handleMoveSundayTransactions = (
+    target: 'saturday' | 'monday',
+    txIds?: string[]
+  ) => {
+    const idFilter = txIds ? new Set(txIds) : null;
+    commitWorkspaceChange(
+      (prev) => {
+        let nextSchool = { ...prev.school };
+        const affectedIncomeTws = new Set<Triwulan>();
+        let movedAny = false;
+
+        const movedTransactions = prev.transactions.map((tx) => {
+          if (idFilter && !idFilter.has(tx.id)) return tx;
+          if (!isSundayIso(tx.tanggal)) return tx;
+          movedAny = true;
+          const { saturday, monday } = getSaturdayAndMondayForSunday(tx.tanggal);
+          const nextDate = target === 'saturday' ? saturday : monday;
+
+          if (tx.jenis === 'penerimaan') {
+            affectedIncomeTws.add(tx.triwulan);
+            const twKey = `tanggalPencairanTw${tx.triwulan}` as
+              | 'tanggalPencairanTw1'
+              | 'tanggalPencairanTw2'
+              | 'tanggalPencairanTw3'
+              | 'tanggalPencairanTw4';
+            nextSchool = {
+              ...nextSchool,
+              [twKey]: nextDate,
+            };
+          }
+
+          return {
+            ...tx,
+            tanggal: nextDate,
+          };
+        });
+
+        if (!movedAny) return prev;
+
+        if (affectedIncomeTws.size > 0) {
+          const rescheduled = rescheduleTransactionsForDisbursement(
+            movedTransactions,
+            prev.budgetItems,
+            nextSchool,
+            prev.honorRecipients,
+            Array.from(affectedIncomeTws)
+          );
+          return {
+            ...prev,
+            school: nextSchool,
+            transactions: rescheduled.transactions,
+            honorRecipients: rescheduled.honorRecipients,
+          };
+        }
+
+        return {
+          ...prev,
+          school: nextSchool,
+          transactions: movedTransactions,
+        };
+      },
+      (wsId, uid, prev, next) =>
+        syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
     );
   };
 
@@ -926,7 +1014,10 @@ export default function App() {
           );
           const origYm = targetTx.bulanKewajiban || targetTx.tanggal.slice(0, 7);
           const bulanLabel = formatBulanTahunIndo(origYm);
-          const nextDate = addDaysIso(disbDate, 1);
+          const nextDate = avoidSundayForBku(addDaysIso(disbDate, 1), {
+            minDateIso: disbDate,
+            preferDirection: 'monday',
+          });
 
           return {
             ...prev,
@@ -952,6 +1043,10 @@ export default function App() {
         (wsId, uid, prev, next) =>
           syncWorkspaceDiffToCloud(wsId, uid, prev, next, knownCloudIdsRef.current)
       );
+    } else if (type === 'move_tx_to_saturday') {
+      handleMoveSundayTransactions('saturday', [payloadId]);
+    } else if (type === 'move_tx_to_monday') {
+      handleMoveSundayTransactions('monday', [payloadId]);
     }
   };
 
@@ -1339,6 +1434,7 @@ export default function App() {
               onChangeTwFilter={setTwFilter}
               onSaveTransaction={handleSaveTransaction}
               onDeleteTransaction={handleDeleteTransaction}
+              onMoveSundayTransactions={handleMoveSundayTransactions}
               onUpdateDisbursementDatesAndResync={handleUpdateDisbursementDatesAndResync}
               onOpenKwitansiForTx={(txId) => {
                 setSelectedKwitansiTxId(txId);

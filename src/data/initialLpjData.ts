@@ -7,7 +7,7 @@ import {
   SchoolProfile,
   Triwulan,
 } from '../types/lpj';
-import { addDaysIso, BULAN_INDO, formatTanggalIndo } from '../utils/formatters';
+import { addDaysIso, avoidSundayForBku, BULAN_INDO, formatTanggalIndo } from '../utils/formatters';
 
 export const INITIAL_SCHOOL_PROFILE: SchoolProfile = {
   namaSekolah: 'MTs Cendekia Kota Bogor',
@@ -855,7 +855,7 @@ export function generateBkuAndHonorFromBudget(
 
   ([1, 2, 3, 4] as Triwulan[]).forEach((tw) => {
     const cfg = twConfig[tw];
-    const disbDate = cfg.receiptDate;
+    const disbDate = avoidSundayForBku(cfg.receiptDate, { preferDirection: 'monday' });
     const disbYearMonth = disbDate.slice(0, 7);
     const yearPrefix = disbDate.slice(0, 4) || tahunAnggaran;
     const totalTwPenerimaan = items.reduce((acc, item) => acc + (item[cfg.key] || 0), 0);
@@ -905,16 +905,29 @@ export function generateBkuAndHonorFromBudget(
           if (isRapel) {
             rapelSeq += 1;
             const dayOffset = 1 + Math.floor((rapelSeq - 1) / 4);
-            payDate = addDaysIso(disbDate, dayOffset);
+            payDate = avoidSundayForBku(addDaysIso(disbDate, dayOffset), {
+              minDateIso: disbDate,
+              preferDirection: 'monday',
+            });
           } else {
             postSeq += 1;
             const dim = getDaysInMonth(Number(yearPrefix) || Number(tahunAnggaran) || 2026, m);
             const targetDay = Math.min(dim, 20 + ((postSeq - 1) % 8));
             const candidate = `${ym}-${String(targetDay).padStart(2, '0')}`;
             if (candidate <= disbDate) {
-              payDate = addDaysIso(disbDate, 2 + Math.floor((postSeq - 1) / 3));
+              payDate = avoidSundayForBku(
+                addDaysIso(disbDate, 2 + Math.floor((postSeq - 1) / 3)),
+                {
+                  minDateIso: disbDate,
+                  preferDirection: 'monday',
+                }
+              );
             } else {
-              payDate = candidate;
+              payDate = avoidSundayForBku(candidate, {
+                minDateIso: disbDate,
+                keepSameMonth: true,
+                preferDirection: 'monday',
+              });
             }
           }
 
@@ -951,7 +964,10 @@ export function generateBkuAndHonorFromBudget(
 
       if (!isMonthlyRoutineItem(item)) {
         postSeq += 1;
-        const payDate = addDaysIso(disbDate, 3 + postSeq);
+        const payDate = avoidSundayForBku(addDaysIso(disbDate, 3 + postSeq), {
+          minDateIso: disbDate,
+          preferDirection: 'monday',
+        });
         const ym = payDate.slice(0, 7);
         itemEventMonth = ym;
         const voucherCode = `BKU-TW${tw}-${String(voucherSeq).padStart(3, '0')}`;
@@ -1169,8 +1185,9 @@ export function rescheduleTransactionsForDisbursement(
   let nextHonor = [...honorRecipients];
 
   targetTriwulans.forEach((tw) => {
-    const disbDate = disbMap[tw];
-    if (!disbDate || !/^\d{4}-\d{2}-\d{2}$/.test(disbDate)) return;
+    const rawDisbDate = disbMap[tw];
+    if (!rawDisbDate || !/^\d{4}-\d{2}-\d{2}$/.test(rawDisbDate)) return;
+    const disbDate = avoidSundayForBku(rawDisbDate, { preferDirection: 'monday' });
 
     const disbYearMonth = disbDate.slice(0, 7);
     const nonTwTx = nextTransactions.filter((t) => t.triwulan !== tw);
@@ -1218,7 +1235,13 @@ export function rescheduleTransactionsForDisbursement(
         let payDate: string;
         if (isRapel) {
           rapelSeq += 1;
-          payDate = addDaysIso(disbDate, 1 + Math.floor((rapelSeq - 1) / 4));
+          payDate = avoidSundayForBku(
+            addDaysIso(disbDate, 1 + Math.floor((rapelSeq - 1) / 4)),
+            {
+              minDateIso: disbDate,
+              preferDirection: 'monday',
+            }
+          );
         } else {
           postSeq += 1;
           const dim = getDaysInMonth(yNum, mNum);
@@ -1226,8 +1249,18 @@ export function rescheduleTransactionsForDisbursement(
           const candidate = `${ym}-${String(targetDay).padStart(2, '0')}`;
           payDate =
             candidate <= disbDate
-              ? addDaysIso(disbDate, 2 + Math.floor((postSeq - 1) / 3))
-              : candidate;
+              ? avoidSundayForBku(
+                  addDaysIso(disbDate, 2 + Math.floor((postSeq - 1) / 3)),
+                  {
+                    minDateIso: disbDate,
+                    preferDirection: 'monday',
+                  }
+                )
+              : avoidSundayForBku(candidate, {
+                  minDateIso: disbDate,
+                  keepSameMonth: true,
+                  preferDirection: 'monday',
+                });
         }
 
         let nextUraian = tx.uraian;
@@ -1264,7 +1297,13 @@ export function rescheduleTransactionsForDisbursement(
 
       if (customHasPriorMonth) {
         rapelSeq += 1;
-        const payDate = addDaysIso(disbDate, 1 + Math.floor((rapelSeq - 1) / 4));
+        const payDate = avoidSundayForBku(
+          addDaysIso(disbDate, 1 + Math.floor((rapelSeq - 1) / 4)),
+          {
+            minDateIso: disbDate,
+            preferDirection: 'monday',
+          }
+        );
         return {
           ...tx,
           tanggal: payDate,
@@ -1273,7 +1312,10 @@ export function rescheduleTransactionsForDisbursement(
       }
 
       postSeq += 1;
-      const payDate = addDaysIso(disbDate, 3 + postSeq);
+      const payDate = avoidSundayForBku(addDaysIso(disbDate, 3 + postSeq), {
+        minDateIso: disbDate,
+        preferDirection: 'monday',
+      });
       const ym = payDate.slice(0, 7);
       if (tx.budgetItemId) {
         nonMonthlyEventMonths.set(tx.budgetItemId, ym);

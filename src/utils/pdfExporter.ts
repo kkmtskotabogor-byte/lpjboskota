@@ -96,16 +96,34 @@ function drawKopSurat(doc: jsPDF, school: SchoolProfile, startY = 14): number {
 function drawSignatureBlock(
   doc: jsPDF,
   school: SchoolProfile,
-  startY: number,
-  tanggalSign: string
+  contentBottomY: number,
+  tanggalSign: string,
+  preferredGap = 8
 ): void {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
+  const bottomLimit = pageHeight - 8;
 
-  let y = startY;
-  if (y + 38 > pageHeight - 12) {
+  const normalEnd = contentBottomY + preferredGap + 27.5;
+  const compactEnd = contentBottomY + 4.5 + 21.5;
+
+  let y: number;
+  let sigOffset: number;
+  let nipOffset: number;
+
+  if (normalEnd <= bottomLimit) {
+    y = contentBottomY + preferredGap;
+    sigOffset = 23;
+    nipOffset = 4.5;
+  } else if (compactEnd <= bottomLimit) {
+    y = contentBottomY + 4.5;
+    sigOffset = 17.5;
+    nipOffset = 4;
+  } else {
     doc.addPage();
     y = 20;
+    sigOffset = 23;
+    nipOffset = 4.5;
   }
 
   const leftX = 32;
@@ -122,13 +140,13 @@ function drawSignatureBlock(
   doc.text('Bendahara Dana BOS', rightX, y + 4.5);
 
   doc.setFont('helvetica', 'bold');
-  doc.text(school.kepalaSekolah, leftX, y + 25);
-  doc.text(school.bendaharaBos, rightX, y + 25);
+  doc.text(school.kepalaSekolah, leftX, y + sigOffset);
+  doc.text(school.bendaharaBos, rightX, y + sigOffset);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.text(`NIP/NUPTK. ${school.nipKepala || '-'}`, leftX, y + 29.5);
-  doc.text(`NIP/NUPTK. ${school.nipBendahara || '-'}`, rightX, y + 29.5);
+  doc.text(`NIP/NUPTK. ${school.nipKepala || '-'}`, leftX, y + sigOffset + nipOffset);
+  doc.text(`NIP/NUPTK. ${school.nipBendahara || '-'}`, rightX, y + sigOffset + nipOffset);
 }
 
 function appendRkasSection(doc: jsPDF, school: SchoolProfile, items: BudgetItem[]): void {
@@ -275,7 +293,7 @@ function appendRkasSection(doc: jsPDF, school: SchoolProfile, items: BudgetItem[
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const finalY = (doc as any).lastAutoTable?.finalY || 140;
-  drawSignatureBlock(doc, school, finalY + 10, getReportDateForFilter(school, 'all'));
+  drawSignatureBlock(doc, school, finalY, getReportDateForFilter(school, 'all'), 8);
 }
 
 export function exportRkasPdf(school: SchoolProfile, items: BudgetItem[]): void {
@@ -396,7 +414,8 @@ function appendBkuSection(
     ]);
 
     autoTable(doc, {
-      startY: yAfterKop + 8,
+      startY: yAfterKop + 7,
+      margin: { left: 14, right: 14, bottom: 10 },
       head: [
         [
           'No.',
@@ -413,7 +432,7 @@ function appendBkuSection(
       theme: 'grid',
       styles: {
         fontSize: 8,
-        cellPadding: 2,
+        cellPadding: 1.8,
         textColor: [15, 23, 42],
         lineColor: [148, 163, 184],
         lineWidth: 0.2,
@@ -438,7 +457,13 @@ function appendBkuSection(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const finalY = (doc as any).lastAutoTable?.finalY || 130;
-    const closeTextY = finalY + 7;
+    const pageHeight = doc.internal.pageSize.getHeight();
+    let closeTextY = finalY + 6;
+    if (closeTextY + 27 > pageHeight - 8) {
+      doc.addPage('a4', 'landscape');
+      closeTextY = 20;
+    }
+
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     const closeText = month.isNihil
@@ -450,7 +475,7 @@ function appendBkuSection(
       month.monthNumber === 12 && school.tanggalLaporanTw4
         ? school.tanggalLaporanTw4
         : month.endOfMonthIso;
-    drawSignatureBlock(doc, school, closeTextY + 8, formatTanggalIndo(closingIso));
+    drawSignatureBlock(doc, school, closeTextY, formatTanggalIndo(closingIso), 6);
   });
 }
 
@@ -789,7 +814,8 @@ function appendHonorTablesSection(
     ]);
 
     autoTable(doc, {
-      startY: yAfterKop + 8,
+      startY: yAfterKop + 6.5,
+      margin: { left: 14, right: 14, bottom: 10 },
       head: [
         [
           'No.',
@@ -807,8 +833,8 @@ function appendHonorTablesSection(
       body: bodyRows,
       theme: 'grid',
       styles: {
-        fontSize: 8,
-        cellPadding: 2.4,
+        fontSize: 7.8,
+        cellPadding: 1.7,
         textColor: [15, 23, 42],
         lineColor: [148, 163, 184],
         lineWidth: 0.2,
@@ -821,10 +847,10 @@ function appendHonorTablesSection(
       },
       columnStyles: {
         0: { cellWidth: 9, halign: 'center' },
-        1: { cellWidth: 42 },
-        2: { cellWidth: 38 },
-        3: { cellWidth: 16, halign: 'center' },
-        4: { cellWidth: 34 },
+        1: { cellWidth: 41 },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 20, halign: 'center' },
+        4: { cellWidth: 35 },
         5: { cellWidth: 22, halign: 'right' },
         6: { cellWidth: 25, halign: 'right' },
         7: { cellWidth: 20, halign: 'right' },
@@ -846,7 +872,7 @@ function appendHonorTablesSection(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const finalY = (doc as any).lastAutoTable?.finalY || 130;
-    drawSignatureBlock(doc, school, finalY + 9, signDate);
+    drawSignatureBlock(doc, school, finalY, signDate, 7);
   });
 }
 
@@ -963,7 +989,7 @@ export function exportCompleteLpjBundlePdf(
   );
   doc.text(sptjmParagraph, 26, sptjmY + 8);
 
-  drawSignatureBlock(doc, school, sptjmY + 34, getReportDateForFilter(school, twFilter));
+  drawSignatureBlock(doc, school, sptjmY + 26, getReportDateForFilter(school, twFilter), 8);
 
   doc.addPage('a4', 'landscape');
   appendRkasSection(doc, school, budgetItems);
